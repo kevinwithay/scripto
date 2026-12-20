@@ -106,6 +106,7 @@ On **desktop** (macOS, Windows, Linux), Scripto uses Tauri's updater with its ow
 - **Restart:** when the update is installed, a card in the bottom-right shows *“Scripto vX is ready”* with **Restart & update**. Clicking it flushes unsaved edits and relaunches. Quitting normally and reopening also loads the new version.
 - **Signing:** every updater artifact is signed with the project's minisign key. The public key is embedded in `tauri.conf.json`; the updater refuses anything whose signature does not match.
 - **Manual check:** **Settings → Updates → Check now** (and the status line there) always works, even when automatic checks are off.
+- **Verified end to end:** the v0.2.0 macOS app was launched, detected v0.2.1 on its own, installed it in the background, showed the *“Scripto v0.2.1 is ready”* card, and after **Restart & update** relaunched as v0.2.1.
 
 **Android update path:** Tauri's official updater does not support Android, so the Android app does not self-install. It tells you to download the new APK from [GitHub Releases](https://github.com/kevinwithay/scripto/releases/latest) (Settings → Updates → Check now explains this too). Install it over the existing app; your projects stay in place.
 
@@ -191,10 +192,10 @@ In [`release/`](release/) on the maintainer's Mac (git-ignored):
 | Platform | File | Notes |
 | --- | --- | --- |
 | macOS (Apple Silicon) | `release/Scripto.app` | ~27 MB app bundle (includes the on-device speech runtime). |
-| macOS (Apple Silicon) | `release/Scripto_<version>_arm64.dmg` | Drag-to-Applications disk image. |
-| Android 8.0+ (arm64) | `release/Scripto_<version>_arm64.apk` | Signed release APK, ~47 MB. |
+| macOS (Apple Silicon) | `release/Scripto_0.2.1_arm64.dmg` | Drag-to-Applications disk image. |
+| Android 8.0+ (arm64) | `release/Scripto_0.2.1_arm64.apk` | Signed release APK, ~47 MB. |
 
-GitHub Releases on [kevinwithay/scripto](https://github.com/kevinwithay/scripto/releases) hold the same files plus the updater `.tar.gz`, `.sig` and `latest.json`, and the separately tagged **voice-model-v1** release holds the four speech-model files the app downloads on first use.
+GitHub Releases on [kevinwithay/scripto](https://github.com/kevinwithay/scripto/releases) hold the current files (latest: **v0.2.1**) plus the updater `.tar.gz`, `.sig` and `latest.json`, and the separately tagged **voice-model-v1** release holds the four speech-model files the app downloads on first use.
 
 > macOS builds are ad-hoc signed and **not notarized** (no Apple Developer ID). They run locally; for general distribution sign with a Developer ID and notarize. The Android APK is signed with a local upload key — use your own key for Google Play. Windows and Linux installers are configured in the workflow but are not compiled on this Mac.
 
