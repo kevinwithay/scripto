@@ -1,0 +1,38 @@
+[package]
+name = "scripto"
+version = "0.2.0"
+description = "A lightweight, beautiful screenwriting studio"
+authors = ["Scripto"]
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "scripto_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+printpdf = { version = "=0.7.0", default-features = false }
+sherpa-onnx = "2.0.4"
+cpal = "0.18"
+ureq = { version = "2", features = ["json"] }
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+
+[profile.dev]
+incremental = true

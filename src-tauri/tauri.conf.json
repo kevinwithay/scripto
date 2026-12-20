@@ -1,0 +1,57 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Scripto",
+  "version": "0.2.0",
+  "identifier": "com.scripto.studio",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Scripto",
+        "width": 1380,
+        "height": 900,
+        "minWidth": 960,
+        "minHeight": 640,
+        "center": true,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Productivity",
+    "shortDescription": "A lightweight, beautiful screenwriting studio.",
+    "longDescription": "Scripto is a focused screenwriting app with automatic screenplay formatting, voice dictation with contextual AI formatting, index cards, a scene and character breakdown, clean PDF export and automatic updates. Your projects stay on your device.",
+    "copyright": "© 2026 Scripto",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "10.15"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEwRDI2MDU5RTQ2RkZDRUQKUldUdC9HL2tXV0RTb0RUZVVYNHhieS9zQmlmV0o4eUFmZVpaeXRNRS9ZMlJ2RW0vbzgrVHl6ZnQK",
+      "endpoints": [
+        "https://github.com/kevinwithay/scripto/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

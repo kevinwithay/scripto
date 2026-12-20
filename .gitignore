@@ -1,0 +1,20 @@
+# Dependencies and build output
+node_modules/
+dist/
+src-tauri/target/
+
+# Local release artifacts (built apps, installers, APKs)
+release/
+
+# OS + editor noise
+.DS_Store
+*.log
+*.swp
+.idea/
+.vscode/
+
+# Android local signing material and machine-specific SDK paths
+*.jks
+*.keystore
+keystore.properties
+local.properties
