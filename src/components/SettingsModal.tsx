@@ -142,10 +142,19 @@ export function SettingsModal({
   const [saving, setSaving] = useState(false);
   const [nav, setNav] = useState<SettingsSection>(section);
 
-  const voiceRef = useRef<HTMLDivElement>(null);
-  const aiRef = useRef<HTMLDivElement>(null);
-  const updatesRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const voiceRef = useRef<HTMLElement>(null);
+  const aiRef = useRef<HTMLElement>(null);
+  const updatesRef = useRef<HTMLElement>(null);
   const tauri = isTauri();
+
+  const scrollToSection = useCallback((target: SettingsSection, behavior: ScrollBehavior = 'smooth') => {
+    const body = bodyRef.current;
+    const element = target === 'ai' ? aiRef.current : target === 'updates' ? updatesRef.current : voiceRef.current;
+    if (!body || !element) return;
+    const delta = element.getBoundingClientRect().top - body.getBoundingClientRect().top;
+    body.scrollTo({ top: Math.max(0, body.scrollTop + delta - 8), behavior });
+  }, []);
 
   const refreshStatus = useCallback(async () => {
     setStatusLoading(true);
@@ -171,11 +180,10 @@ export function SettingsModal({
     setDownloadEngine(null);
     void refreshStatus();
     const timer = window.setTimeout(() => {
-      const target = section === 'ai' ? aiRef.current : section === 'updates' ? updatesRef.current : voiceRef.current;
-      target?.scrollIntoView({ block: 'start', behavior: 'auto' });
+      scrollToSection(section, 'auto');
     }, 90);
     return () => window.clearTimeout(timer);
-  }, [open, section, settings, refreshStatus]);
+  }, [open, section, settings, refreshStatus, scrollToSection]);
 
   // Live download progress from Rust.
   useEffect(() => {
@@ -203,8 +211,7 @@ export function SettingsModal({
   const aiConfigured = form.voiceAi.enabled && form.voiceAi.apiKey.trim().length > 0;
   const scrollTo = (target: SettingsSection) => {
     setNav(target);
-    const ref = target === 'ai' ? aiRef : target === 'updates' ? updatesRef : voiceRef;
-    ref.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    scrollToSection(target, 'smooth');
   };
 
   const handleDownload = async (engineId: string) => {
@@ -375,7 +382,7 @@ export function SettingsModal({
           </button>
         </nav>
 
-        <div className="settings-body">
+        <div className="settings-body" ref={bodyRef}>
           {/* ------------------------------------------------ voice */}
           <section ref={voiceRef} className="settings-section" aria-labelledby="settings-voice-title">
             <div className="settings-section-head">

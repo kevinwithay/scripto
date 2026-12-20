@@ -341,6 +341,7 @@
 .settings-shell {
   display: flex;
   flex-direction: column;
+  height: calc(100dvh - 42px);
   max-height: calc(100dvh - 42px);
   min-height: 0;
 }
@@ -1430,7 +1431,8 @@
   /* Settings */
 
   .settings-shell {
-    max-height: calc(100dvh - 20px);
+    height: calc(100dvh - 22px);
+    max-height: calc(100dvh - 22px);
   }
 
   .settings-head {
