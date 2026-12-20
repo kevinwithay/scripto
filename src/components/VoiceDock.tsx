@@ -30,7 +30,7 @@ export function VoiceDock({
   const listening = phase === 'listening';
 
   let status = 'Listening…';
-  let body = 'Speak naturally — pause and Scripto places it on the page as action, dialogue, a scene heading or a cue.';
+  let body = 'Speak naturally — action, dialogue and cues land as you pause.';
   if (phase === 'loading') {
     body = 'The speech model runs on this device. Your audio never leaves it.';
   } else if (phase === 'finishing') {

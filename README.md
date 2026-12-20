@@ -1,184 +1,272 @@
 # Scripto
 
-**A lightweight screenwriting studio for macOS, Windows, Linux and Android.**
+**A lightweight screenwriting studio for macOS, Windows, Linux and Android — now with voice dictation, optional AI context from DeepSeek, and automatic updates.**
 
-Scripto keeps the formatting out of your way so you can stay with the story. It is an original, local-first screenwriting app built with **Rust + Tauri 2** and a small **React + TypeScript** interface. The macOS app is about **6.4 MB**, and there is no account, cloud, subscription or telemetry.
+Scripto keeps the formatting out of your way so you can stay with the story. It is built with **Rust + Tauri 2** and a small **React + TypeScript** interface. There is no account, no cloud lock-in and no telemetry. Your scripts live as plain JSON files on your device.
 
-![Scripto library](docs/screenshots/library-light.png)
+**Repository:** [github.com/kevinwithay/scripto](https://github.com/kevinwithay/scripto)
+
+![Scripto voice dictation in the desktop app](docs/screenshots/voice-desktop.png)
 
 | Write | Outline |
 | --- | --- |
 | ![Editor](docs/screenshots/editor-light.png) | ![Outline](docs/screenshots/outline-light.png) |
 | **Breakdown** | **Preview & export** |
 | ![Breakdown](docs/screenshots/breakdown-light.png) | ![Preview & PDF export](docs/screenshots/preview-light.png) |
-| **Night desk** | **On Android** |
-| ![Dark editor](docs/screenshots/editor-dark.png) | ![Mobile editor](docs/screenshots/editor-mobile.png) |
-| **Android outline** | **PDF saved on Android** |
-| ![Mobile outline](docs/screenshots/outline-mobile.png) | ![PDF saved on Android](docs/screenshots/pdf-saved-mobile.png) |
+| **Voice dictation on Android** | **Settings: voice, AI and updates** |
+| ![Voice dictation on Android](docs/screenshots/voice-mobile.png) | ![Settings](docs/screenshots/settings-voice.png) |
+| **Library** | **Night desk** |
+| ![Library](docs/screenshots/library-light.png) | ![Dark editor](docs/screenshots/editor-dark.png) |
 
 ---
 
-## What it does
+## What's new in 0.2
+
+- **Voice dictation.** Press **Dictate** (or `⌘⇧M` / `Ctrl+Shift+M`), speak naturally, pause, and watch properly formatted screenplay blocks land on the page. Speech recognition runs entirely on your device.
+- **Context-aware formatting.** Scripto decides whether what you said is action, dialogue, a character cue, a parenthetical, a scene heading, a transition or a shot — from how you phrase it and what is already on the page. The local formatter works offline; plug in your **OpenCode Go DeepSeek** API key to let AI read the scene context for the trickier lines.
+- **Automatic updates.** Scripto checks GitHub Releases quietly, downloads and installs a new version in the background, and shows a **Restart & update** card when it is ready.
+- **Settings** for voice, AI and updates, from the library sidebar, the mobile settings icon, or the editor's `⋯` menu.
+
+---
+
+## Voice dictation
+
+### How it works
+
+1. Open **Settings → Voice dictation** (sidebar, mobile gear icon, or `⋯` menu) and choose **Download model**. The one-time download is about **71 MB**.
+2. Open a script, put the caret where you want to start (or just start at the end), and press **Dictate** in the top bar.
+3. Speak. A dark voice dock appears above the status bar with live levels, your current partial words, and a chip showing whether formatting is **On-device** or using **DeepSeek context**.
+4. Pause for about a second. The line is finalized, classified, inserted as screenplay blocks, and the newest block scrolls into view.
+5. Press **Done** to flush the last words, or **Discard** to drop the unfinished line. `⌘M`/`Ctrl+Shift+M`, or clicking the red **Done** button in the top bar, finishes too. Switching to Outline or Breakdown also finishes cleanly.
+
+Audio is captured with `cpal` and transcribed by a streaming **Kroko ASR Community English** Zipformer model running locally through `sherpa-onnx`. Audio never leaves your device. The frontend receives partial transcripts, level values, finalized lines and state changes as Tauri events and formats them into blocks in the editor, where normal undo (`⌘Z`) steps back through each spoken insertion.
+
+### Things you can say
+
+| You say | What lands on the page |
+| --- | --- |
+| "Interior coffee shop night." | `INT. COFFEE SHOP - NIGHT` — scene heading |
+| "Exterior rooftop, dawn." | `EXT. ROOFTOP - DAWN` — scene heading |
+| "Interior coffee shop night, rain drums on the awning." | Scene heading, then Action `Rain drums on the awning.` |
+| "Cut to." / "Fade to black." / "Smash cut to." | `CUT TO:` / `FADE TO BLACK.` / `SMASH CUT TO:` — transition |
+| "Rain drums on the awning." | Action |
+| "Mara says, you came." | Character `MARA`, Dialogue `You came.` |
+| "Mara says softly, you came, and Daniel says, I said I would." | Two character cues, a `(softly)` parenthetical and two dialogue blocks in order |
+| "Mara." *(pause)* "You came." | Character `MARA`, then Dialogue `You came.` — an open cue takes the next line as speech |
+| "Character, Mara." then "Parenthetical, softly." then "You came." | Cue → `(SOFTLY)` parenthetical → Dialogue, with the cue still waiting for speech |
+| "Close on her face." | `CLOSE ON HER FACE.` — shot |
+| "Mara: You came." | Character `MARA`, Dialogue `You came.` |
+| "Scene heading, exterior ferry deck, night." | `EXT. FERRY DECK - NIGHT` — explicit command |
+| "Action, wind pulls at the laundry lines." | Action |
+| "Dialogue, I said I would." | Dialogue |
+| "Shot, over the shoulder on Daniel." | Shot `OVER THE SHOULDER ON DANIEL.` |
+| "Rain falls, new paragraph, wind shakes the windows." | Two Action blocks |
+| "Are you coming question mark" | `Are you coming?` |
+| "Mara says she is coming tomorrow." | Action — reported speech, not dialogue |
+
+More behaviour:
+
+- A bare character name (`Mara`, `Daniel Tan`, `Captain Daniel`) is treated as a cue only when it looks like a name; one-word sentences such as *Silence.*, *Rain.* or *The End.* stay action. Use **Character, Name** when in doubt.
+- Reported speech like *Mara says she is coming* stays action. *Mara says you came* is read as direct speech.
+- Parenthetical adverbs and whisper/shout/mutter verbs become parentheticals automatically.
+- Headings with a missing place or time use placeholders (`INT. LOCATION - DAY`) that you can edit normally.
+- Voice insertion replaces an empty placeholder block instead of leaving a blank line before it. If you click another block while dictating, the next inserted line anchors there instead.
+- Dictation is currently **English** (the community model is English-only). The parser and model path are separate, so more languages can be added later.
+
+### Optional AI context (OpenCode Go · DeepSeek)
+
+The built-in formatter is deterministic, offline and unit tested. For natural phrasing that rules alone handle poorly, you can let a small, cheap LLM read the scene context before placing each finalized line.
+
+1. Open **Settings → AI context**.
+2. Paste your **OpenCode Go API key**. Defaults are already filled in:
+   - Endpoint: `https://opencode.ai/inference/go/openai/v1`
+   - Model: `deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214)
+3. Optionally press **Test connection**. Save.
+
+What happens when it is on:
+
+- Each finalized **line of text** (never audio), along with whether a character cue is waiting and the last few blocks, is sent to `POST {endpoint}/chat/completions` with your key and the required `x-opencode-session` header.
+- The model returns strict JSON blocks plus `pendingCue`; Scripto validates and normalises them before inserting.
+- If the endpoint is unreachable, the key is wrong, the quota is hit, or the model returns something unusable, Scripto silently falls back to the on-device formatter for 15–30 seconds (the dock chip says **Local fallback**) and never blocks your dictation. No toast spam.
+- Low reasoning effort is requested to keep calls fast and cheap; a gateway that rejects that parameter gets one automatic retry without it.
+- The key is stored only in Scripto's local `settings.json` with owner-only permissions, never in project files. Your system keychain is not used.
+- Turning the toggle off removes the AI entirely. Android works the same way as desktop for AI; only the speech model is on-device in both cases.
+
+Prices and model availability belong to OpenCode Go; see their console for current rates. The defaults match `https://opencode.ai/inference/go/openai/v1` and the model ID `deepseek-v4.1-flash`.
+
+---
+
+## Automatic updates
+
+On **desktop** (macOS, Windows, Linux), Scripto uses Tauri's updater with its own signing key and a GitHub Releases manifest:
+
+- **Endpoint:** `https://github.com/kevinwithay/scripto/releases/latest/download/latest.json`
+- **Background checks:** ~2.6 seconds after launch, then every six hours while the app is open, when **Install updates automatically** is enabled (default).
+- **Download & install:** happens automatically in the background. The app keeps working.
+- **Restart:** when the update is installed, a card in the bottom-right shows *“Scripto vX is ready”* with **Restart & update**. Clicking it flushes unsaved edits and relaunches. Quitting normally and reopening also loads the new version.
+- **Signing:** every updater artifact is signed with the project's minisign key. The public key is embedded in `tauri.conf.json`; the updater refuses anything whose signature does not match.
+- **Manual check:** **Settings → Updates → Check now** (and the status line there) always works, even when automatic checks are off.
+
+**Android update path:** Tauri's official updater does not support Android, so the Android app does not self-install. It tells you to download the new APK from [GitHub Releases](https://github.com/kevinwithay/scripto/releases/latest) (Settings → Updates → Check now explains this too). Install it over the existing app; your projects stay in place.
+
+### Cutting a release (maintainers)
+
+1. Bump the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`; commit.
+2. Build with the updater signing key loaded:
+   ```bash
+   export TAURI_SIGNING_PRIVATE_KEY="…"           # private key content or path
+   export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="…"
+   npx tauri build --bundles app                   # macOS; full `npx tauri build` on Linux/Windows
+   npm run make:dmg
+   ```
+   Tauri writes `Scripto.app.tar.gz` and `.sig` under `src-tauri/target/release/bundle/macos/`.
+3. Write `latest.json` and attach it, the `.tar.gz`, the `.sig`, the DMG and the Android APK to the GitHub Release tagged `vX.Y.Z`:
+   ```json
+   {
+     "version": "0.2.0",
+     "notes": "What changed in this release.",
+     "pub_date": "2026-12-20T12:00:00Z",
+     "platforms": {
+       "darwin-aarch64": {
+         "signature": "<contents of Scripto.app.tar.gz.sig>",
+         "url": "https://github.com/kevinwithay/scripto/releases/download/v0.2.0/Scripto.app.tar.gz"
+       }
+     }
+   }
+   ```
+   Add `windows-x86_64`, `linux-x86_64` entries from those builds as they become available.
+4. Mark the release as **latest** (normal `gh release create` does this). Existing installs pick it up on their next check.
+
+The private signing key is never committed. On the maintainer's Mac the local key and CI secrets are stored outside the repository (`~/.config/scripto-updater/` and GitHub Actions secrets `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`). Losing the key or password means existing installs cannot verify future updates.
+
+`.github/workflows/build.yml` builds macOS, Ubuntu and Windows desktop bundles (with updater artifacts when the signing secrets are present) and an Android release APK, uploading them as workflow artifacts. It does not publish a GitHub Release automatically.
+
+---
+
+## Everything else Scripto does
 
 ### Write
 
-- Automatic screenplay formatting for eight elements: **Scene heading, Action, Character, Dialogue, Parenthetical, Transition, Shot** and **General text**.
+- Automatic formatting for eight elements: **Scene heading, Action, Character, Dialogue, Parenthetical, Transition, Shot** and **General text**.
 - Industry-style page setup: US Letter, Courier 12 pt, 1.5″ left margin, 1″ right margin, 54 lines per page.
-- **Enter** moves naturally from Scene heading → Action, Action → Action, Character → Dialogue → Character, Parenthetical → Dialogue, Transition → Scene heading.
+- **Enter** moves Scene heading → Action, Action → Action, Character → Dialogue → Character, Parenthetical → Dialogue, Transition → Scene heading. In the middle of a line it splits the block like a text editor.
 - **Tab / Shift+Tab** cycles the current block through every format.
-- Type `INT.`, `EXT.` or `INT./EXT.` on an empty line to create a scene heading, `>` to create a transition, or an ALL-CAPS name + Enter to turn an Action line into a Character cue with dialogue underneath.
-- **Backspace** at the start of an empty block removes it; at the start of text it merges upward (without ever swallowing dialogue into a cue).
-- Paste a multi-line script or Fountain scene into any block and Scripto sorts it into scene headings, action, cues, parentheticals and dialogue.
-- Scene navigator with parsed `INT./EXT.`, location, time of day and synopsis preview.
-- Undo/redo, focus mode, automatic scene-number gutter, active-element label, live page/word/scene count and a rough runtime.
-- **Title page editor** with live preview: title, logline, author, credit line, based-on, draft/date and contact block.
+- Typing `INT.`, `EXT.`, `INT./EXT.` from an empty block creates a scene heading; `>` makes a transition; an ALL-CAPS name + Enter in Action becomes a Character cue with a fresh Dialogue block.
+- Multi-line paste is parsed into screenplay blocks with the same context engine used for dictation.
+- Scene navigator with parsed INT/EXT, location, time and synopsis; automatic scene numbers in the gutter; active element label; undo/redo; focus mode; live pages/scenes/words/runtime.
+- Title page editor with live preview.
 
-### Outline
+### Outline and Breakdown
 
-- Every scene heading becomes an **index card**, automatically.
-- Each card shows the parsed setting, a page reference, who speaks in the scene and an editable synopsis.
-- **Open scene** jumps straight back to that heading in Write.
-
-### Breakdown
-
-- At-a-glance stats: pages, rough screen time, scenes, speaking roles and locations.
-- **Speaking roles** ranked by words spoken, with lines, scenes and a share bar.
-- **Scene breakdown** table: scene, setting, time, who speaks and page span.
-- Cast names are grouped sensibly, so `HARBOUR` and `HARBOUR (V.O.)` count as one role.
+- Every scene heading becomes an **index card** with parsed setting, page span, speaking count and an editable synopsis. **Open scene** jumps back to the heading in Write.
+- Breakdown stats (pages, screen time, scenes, speaking roles, locations), dialogue-ranked cast and a scene table with setting, time, cast and pages. Character names are grouped so `HARBOUR` and `HARBOUR (V.O.)` count once.
+- Everything updates as you type or dictate.
 
 ### Save to PDF
 
-- **Preview & export** shows the real paginated pages, scaled to fit. The preview and the PDF use the same layout rules, in points, on 612 × 792 pt pages.
-- **Save as PDF** opens the native save dialog and writes a print-ready PDF from Rust.
-- Title page is optional and can be toggled from Preview or Title page.
-- Layout details: US Letter, built-in Courier 12 pt (bold for headings/cues/transitions, italic for parentheticals), page numbers top-right, `(CONT'D)` cues when dialogue crosses a page, orphan/widow and stranded-heading protection, inner blank lines preserved.
-- Also exports **Fountain** (`.fountain`) and a lossless **Scripto backup** (`.scripto`, plain JSON).
-- Text exports and imports follow the same native flow on every platform. On Android the save/open dialogs return `content://` URIs, which Scripto writes and reads through the Android content resolver.
+- **Preview & export** renders the real paginated pages, scaled to fit; the preview and PDF share the same point-based layout engine (`src/lib/pagination.ts` and `src-tauri/src/pdf.rs` are kept in lockstep).
+- Layout: US Letter 612 × 792 pt, built-in Courier 12 pt (bold headings/cues/transitions/shots, italic parentheticals), page numbers top-right, `(CONT'D)` when dialogue crosses a page, orphan/widow and stranded-heading protection, optional title page.
+- **Save as PDF**, **Export Fountain**, and **Save project backup** (`.scripto` JSON) use native dialogs. On Android those return `content://` URIs, which Scripto reads and writes through the Android content resolver.
+- Verified with PyMuPDF (page size, count, text and coordinates) and end-to-end saves on macOS 0.1 and Android 0.1. Scripto 0.2's PDF code is unchanged.
 
 ### Library
 
-- Cover for each script in the template's accent colour, with a rendered miniature of the opening page.
-- Search across titles, loglines, authors and formats; sort by last edited, title or page count.
-- Rename, duplicate (with remapped block ids and scene synopses), delete with confirmation, restore the sample at any time.
-- New-script templates: Feature film, Short film, TV pilot, Stage play and Blank script, each with its own default credit line and cover colour.
-- Import `.fountain`, `.scripto`, `.json` or `.txt` scripts.
-- First launch includes a complete short-film sample, **The Last Ferry** (9 scenes, 5 script pages), which you can edit or delete.
+- Continue-writing hero card with a miniature of the opening page; project cards in each script's cover colour.
+- Search, sort, rename, duplicate, delete, restore sample, import Fountain / Scripto / JSON / TXT.
+- Templates: Feature film, Short film, TV pilot, Stage play, Blank script, each with its own default credit line.
+- Bundled sample short film **The Last Ferry** (9 scenes, 5 script pages), seeded on first launch.
 
 ### Everywhere
 
-- **Daylight** and **Night desk** themes. Follows the system by default; the toggle remembers your choice.
-- Responsive layouts: desktop uses a scene rail and full paper sheet; phones get a bottom tab bar, horizontally scrolling format chips, touch-sized targets and full-screen Preview.
-- **Local-first.** Projects are plain JSON files on your device. Nothing leaves the machine.
-- Autosave every 450 ms, plus explicit flushes on Back, window close, Cmd+Q / Ctrl+Q and when the app goes to the background.
+- **Daylight / Night desk** themes; follows the system by default and remembers your choice.
+- Responsive: desktop scene rail and paper sheet; phones get the bottom tab bar, scrolling format chips, stacked settings and full-screen Preview. Android insets (status bar, navigation bar, cutout, keyboard) are applied natively in `MainActivity.kt`.
+- Local-first storage in plain JSON; autosave every 450 ms; save-first quit (`⌘Q` / `Ctrl+Q`, window close, Dock → Quit) and flush on background. The `getUserMedia` audio grant is requested at runtime on Android and the native `cpal` stream opens immediately afterwards.
 
 ---
 
-## Ready-built artifacts on this Mac
+## Ready-built artifacts
 
-These are in [`release/`](release/) (git-ignored, but present in the project folder):
+In [`release/`](release/) on the maintainer's Mac (git-ignored):
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| macOS (Apple Silicon) | `release/Scripto.app` | 6.4 MB app bundle. Open or drag to Applications. |
-| macOS (Apple Silicon) | `release/Scripto_0.1.0_arm64.dmg` | Drag-to-Applications disk image. |
-| Android | `release/Scripto_0.1.0_arm64.apk` | Release APK signed with a local upload key, 8.9 MB, Android 7.0+ (API 24+), arm64-v8a. |
+| macOS (Apple Silicon) | `release/Scripto.app` | ~27 MB app bundle (includes the on-device speech runtime). |
+| macOS (Apple Silicon) | `release/Scripto_<version>_arm64.dmg` | Drag-to-Applications disk image. |
+| Android 8.0+ (arm64) | `release/Scripto_<version>_arm64.apk` | Signed release APK, ~47 MB. |
 
-> The macOS builds are ad-hoc signed and **not notarized** (no Apple Developer ID was used). They run locally; for distribution to other Macs, sign with a Developer ID and notarize. Likewise, the Android APK uses a local upload key — create your own before publishing to Google Play.
+GitHub Releases on [kevinwithay/scripto](https://github.com/kevinwithay/scripto/releases) hold the same files plus the updater `.tar.gz`, `.sig` and `latest.json`, and the separately tagged **voice-model-v1** release holds the four speech-model files the app downloads on first use.
 
-**Not built locally:** Windows and Linux installers (this is a Mac). The same Tauri project builds them, and `.github/workflows/build.yml` does all three desktops plus Android when run in GitHub Actions.
+> macOS builds are ad-hoc signed and **not notarized** (no Apple Developer ID). They run locally; for general distribution sign with a Developer ID and notarize. The Android APK is signed with a local upload key — use your own key for Google Play. Windows and Linux installers are configured in the workflow but are not compiled on this Mac.
 
 ---
 
-## Run it
-
-### macOS / Windows / Linux (desktop)
+## Run and build from source
 
 ```bash
 npm install
 npm run app:dev        # Tauri dev window with hot reload
+npm test               # Vitest: dictation rules, AI JSON parsing, layout, Fountain, breakdown
+cd src-tauri && cargo test --lib   # Rust: PDF layout + rendering
 ```
 
-Useful checks:
+Type-check + production web bundle: `npm run build`.
+
+### Desktop builds
 
 ```bash
-npm test               # Vitest: pagination, Fountain, breakdown, normalisation
-npm run build          # type-check + production web bundle
-cd src-tauri && cargo test --lib   # Rust: PDF layout/rendering unit tests
-```
-
-### Build the desktop app
-
-```bash
-# macOS: just the .app (fast, no Finder automation required)
+# macOS .app + updater artifacts, then a DMG without Finder automation
+export TAURI_SIGNING_PRIVATE_KEY="…"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="…"
 npm run app:build:app
-npm run make:dmg       # creates release/Scripto_0.1.0_<arch>.dmg + copies the .app
+npm run make:dmg
 
-# Any desktop OS: full Tauri bundle
+# Full Tauri bundle (all desktop OSes)
 npm run app:build
 ```
 
-- **macOS full bundle:** Tauri's stock DMG step drives Finder over AppleScript. If Terminal is not allowed to control Finder, `npm run app:build` creates `Scripto.app` and then fails only on the DMG. Use `npm run app:build:app && npm run make:dmg` instead; that DMG script uses `hdiutil` only.
-- **Windows:** run `npm run app:build` on Windows. Tauri needs WebView2 (built into Windows 10/11) and the Microsoft C++ Build Tools. Output: MSI and NSIS installers under `src-tauri/target/release/bundle/`.
-- **Linux:** install the Tauri prerequisites for your distro (WebKitGTK 4.1, `libxdo-dev`, `libssl-dev`, `librsvg2-dev`, `libayatana-appindicator3-dev` and build tools), then run `npm run app:build`. Output: `.deb`, `.rpm` and/or AppImage under `src-tauri/target/release/bundle/`.
+Because `createUpdaterArtifacts` is enabled, desktop builds need `TAURI_SIGNING_PRIVATE_KEY` (and its password) set. Without a key, temporarily disable `bundle.createUpdaterArtifacts` for a local-only build.
+
+- **Windows:** run `npm run app:build` on Windows with WebView2 and Microsoft C++ Build Tools.
+- **Linux:** install WebKitGTK 4.1, `libasound2-dev` (for microphone capture via ALSA), `libxdo-dev`, `libssl-dev`, `librsvg2-dev`, `libayatana-appindicator3-dev` and build tools. Outputs `.deb`/`.rpm`/AppImage.
+- The stock Tauri DMG step needs Finder automation permission; `npm run make:dmg` avoids it with `hdiutil` alone.
 
 ### Android
 
-Local toolchain used for the included APK:
-
-- JDK 17 (`JAVA_HOME`)
-- Android SDK with `platforms;android-37.0`, `build-tools;37.0.0`, `platform-tools` and NDK `28.2.13676358` (`ANDROID_HOME`, `NDK_HOME`)
-- Rust targets: `aarch64-linux-android` (add `armv7-linux-androideabi`, `i686-linux-android`, `x86_64-linux-android` for other ABIs)
+Requirements: JDK 17, Android SDK with `platforms;android-37.0`, `build-tools;37.0.0`, `platform-tools`, NDK `28.2.13676358`, Rust `aarch64-linux-android` target, and `ANDROID_HOME` / `NDK_HOME` / `JAVA_HOME` set.
 
 ```bash
-export JAVA_HOME=/path/to/jdk-17
-export ANDROID_HOME=/path/to/android-sdk
-export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-source "$HOME/.cargo/env"
-
-# The Android Studio project is already generated in src-tauri/gen/android.
-# To regenerate it from scratch: npx tauri android init --ci
-
-npm run android:build:debug     # debug APK, aarch64
-npm run android:build:release   # release APK, aarch64 (signed if keystore.properties exists)
+npx tauri android init --ci      # only if regenerating gen/android
+npm run android:build:release    # signed if keystore.properties exists; arm64
+npm run android:build:debug      # debug-signed APK
 ```
 
-Release signing uses `src-tauri/gen/android/keystore.properties` (git-ignored):
+Minimum Android version is **8.0 (API 26)** because the microphone backend uses AAudio. The manifest requests `RECORD_AUDIO` and `MODIFY_AUDIO_SETTINGS`; Wry's `getUserMedia` bridge triggers the runtime prompt before `cpal` opens the stream.
 
-```properties
-storeFile=scripto-release.jks
-storePassword=…
-keyAlias=scripto
-keyPassword=…
-```
+Signing: create a keystore and `src-tauri/gen/android/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`); both are git-ignored. The workflow reads them from `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, `ANDROID_STORE_PASSWORD`.
 
-The included APK was signed with a locally generated key. For Google Play, create and guard your own upload key and keep it out of version control. The workflow reads the keystore and passwords from repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, `ANDROID_STORE_PASSWORD`.
+The speech model is **not** bundled in the APK or desktop app. At runtime Scripto downloads these files into its app-data folder `models/kroko-en/` and verifies each SHA-256 before use:
 
-Android-specific wiring:
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| `encoder.onnx` | 70,092,599 | `d4881c57449d581e0770fd53fa66c2fdc6cd167d92ece7c715e603defc96d9d4` |
+| `decoder.onnx` | 617,488 | `455ba38466fce8d5a57e7db68a323b684079ca4d9e1dd93a740d9b2429aae3b1` |
+| `joiner.onnx` | 336,817 | `d406f616736350e2a7df3e39398b78eb2fc1a2ca6973a19d3853fa3227e25b52` |
+| `tokens.txt` | 6,310 | `396dbeb5f4858875690716084f54e90d339679d0ba3e6b5b584f3d7589254d2d` |
 
-- `src-tauri/gen/android/app/src/main/java/com/scripto/studio/MainActivity.kt` applies status bar, navigation bar, cutout and keyboard insets to the WebView so the interface never draws under system UI.
-- The release APK in `release/` contains `arm64-v8a` only; add `--target` values to build for more ABIs.
-- PDF, Fountain and backup exports use the Android Storage Access Framework (via `tauri-plugin-dialog`) and are written through the content resolver (`tauri-plugin-fs`).
+They are served from `https://github.com/kevinwithay/scripto/releases/download/voice-model-v1/`.
 
 ### Tests and QA
 
 ```bash
 npm test
-cd src-tauri && cargo test --lib
 
-# Browser QA scripts need Playwright's Chromium control on macOS and a preview server:
+# Browser QA on macOS with Playwright controlling the installed Chrome (preview server on :4173):
 npm run preview -- --port 4173 --strictPort &
-npm run qa:ui       # screenshots + new-script, typing, autosave, import, preview flows
-npm run qa:flows    # empty state, delete/restore, import, undo/redo, outline, exports, 960px + 360px layouts
+npm run qa:ui
+npm run qa:flows
 ```
 
-The QA scripts live in `scripts/` and write screenshots to `/tmp/scripto-qa`. Set `CHROME_PATH` or `SCRIPTO_URL` to point at a different browser or server.
-
-PDF command-line helper (same code as the app):
-
-```bash
-cd src-tauri
-cargo run --example export_pdf -- /path/project.json /tmp/out.pdf
-```
+`scripts/qa.mjs` and `scripts/qa-extra.mjs` cover the library, typing rules, title page, preview, outline, breakdown, search, duplicate/delete, import, undo/redo, exports and responsive layouts at 1440, 960, 390 and 360 px. Set `CHROME_PATH` / `SCRIPTO_URL` to override the browser or server.
 
 ---
 
@@ -186,44 +274,16 @@ cargo run --example export_pdf -- /path/project.json /tmp/out.pdf
 
 | Action | Mac | Windows / Linux |
 | --- | --- | --- |
+| Start / finish voice dictation | `⌘⇧M` | `Ctrl+Shift+M` |
 | Next element / split block | `Enter` | `Enter` |
 | Line break inside a block | `Shift+Enter` | `Shift+Enter` |
-| Cycle block format forward / back | `Tab` / `Shift+Tab` | `Tab` / `Shift+Tab` |
+| Cycle block format | `Tab` / `Shift+Tab` | `Tab` / `Shift+Tab` |
 | Remove empty block or merge upward | `Backspace` at line start | `Backspace` at line start |
 | Undo / Redo | `⌘Z` / `⌘⇧Z` | `Ctrl+Z` / `Ctrl+Shift+Z` (or `Ctrl+Y`) |
 | New script | `⌘N` | `Ctrl+N` |
 | Preview & export | `⌘⇧E` | `Ctrl+Shift+E` |
-| Exit focus mode / close dialog | `Esc` | `Esc` |
+| Finish focus mode / close dialog | `Esc` | `Esc` |
 | Quit (saves first) | `⌘Q` | `Ctrl+Q` |
-
-Copy, paste, cut and select-all use the normal system shortcuts.
-
----
-
-## How the PDF is made
-
-The PDF pipeline is deliberately small and deterministic:
-
-1. Blocks are wrapped to element-specific character widths: 60 characters for action/headings, 35 for dialogue, 25 for parentheticals, 23 for character cues, 30 for right-aligned transitions. Scene headings, cues, transitions and shots are uppercased; parentheticals are italic.
-2. Each page holds 54 twelve-point lines. Blank lines are inserted between elements (not between a cue and its speech). Scene headings keep at least two lines of the following block with them; two-line paragraphs avoid single-line widows; dialogue that crosses a page is repeated with `(CONT'D)`.
-3. `src/lib/pagination.ts` lays out the preview; `src-tauri/src/pdf.rs` is a line-for-line Rust port. The preview page is rendered at 1 px = 1 pt and scaled, so what you see is the PDF.
-4. `printpdf` writes the PDF with built-in Courier / Courier-Bold / Courier-Oblique so it does not depend on installed fonts. Common typographic punctuation is normalised to PDF-safe characters; characters outside Windows-1252 become `?` in preview/PDF. The editor itself stores full Unicode.
-5. The title page is unnumbered; script pages start at `1.` top-right.
-
-PDF files were checked with PyMuPDF for page size, page count, text content and coordinates during development. The **macOS app** was verified end-to-end by saving a six-page PDF through the real native dialog. The **Android release APK** was verified end-to-end on an Android 16 (API 36) arm64 emulator: launch, editing with the on-screen keyboard, force-stop and reopen (edits persisted), and **Save as PDF to Downloads** through the Android Storage Access Framework.
-
----
-
-## Where your work lives
-
-Tauri's per-user app data folder, under `projects/<project-id>.json` (one plain JSON file per script) plus `library.json`:
-
-- **macOS:** `~/Library/Application Support/com.scripto.studio/`
-- **Windows:** `%APPDATA%\com.scripto.studio\`
-- **Linux:** `~/.local/share/com.scripto.studio/`
-- **Android:** the app's private data directory (use **Save project backup** in Preview for a portable copy)
-
-Use **Preview & export → Save project backup** to move a script between devices. Import it from **Import a script** in the library.
 
 ---
 
@@ -231,44 +291,53 @@ Use **Preview & export → Save project backup** to move a script between device
 
 ```
 Scripto/
-├── src/                         React + TypeScript front end
-│   ├── views/                   Library, Editor, Write, Outline, Breakdown
-│   ├── components/              Block editor, modals, PaperPage, Brand, Confirm
-│   ├── lib/                     pagination, Fountain, screenplay, backend, tests
-│   ├── data/                    sample project + templates
-│   └── styles/                  tokens, base, library, editor, views, dialogs, responsive
+├── src/                          React + TypeScript front end
+│   ├── views/                    Library, Editor, Write, Outline, Breakdown
+│   ├── components/               BlockEditor, VoiceDock, SettingsModal, UpdateBanner, modals…
+│   ├── lib/                      dictation.ts, aiFormat.ts, useUpdater.ts, pagination.ts, fountain.ts…
+│   ├── data/                     sample project + templates
+│   └── styles/                   tokens, base, library, editor, views, dialogs, voice, responsive
 ├── src-tauri/
-│   ├── src/lib.rs               Tauri commands, save-first quit, macOS menu
-│   ├── src/storage.rs           Atomic per-project JSON storage
-│   ├── src/pdf.rs               Rust pagination + PDF renderer + tests
-│   ├── examples/export_pdf.rs   CLI QA exporter
-│   ├── capabilities/            core + dialog permissions
-│   └── gen/android/             Android Studio project (MainActivity insets, icons)
-├── scripts/                     icon generator, DMG builder, browser QA scripts
-├── docs/screenshots/            README images
-├── .github/workflows/build.yml  Desktop matrix + Android job
-└── release/                     Built app, DMG and APK (git-ignored)
+│   ├── src/lib.rs                Tauri commands, save-first quit, macOS menu
+│   ├── src/voice.rs              cpal capture, sherpa-onnx streaming ASR, model download
+│   ├── src/ai.rs                 OpenCode Go DeepSeek context formatting + connection test
+│   ├── src/settings.rs           app settings (owner-only permissions) + per-install session id
+│   ├── src/storage.rs            atomic per-project JSON storage
+│   ├── src/pdf.rs                Rust pagination + PDF renderer + tests
+│   ├── Info.plist                NSMicrophoneUsageDescription
+│   ├── capabilities/             core, dialog, updater, process permissions
+│   └── gen/android/              Android Studio project (insets, microphone permissions, signing)
+├── scripts/                      icon generator, DMG builder, browser QA scripts
+├── docs/screenshots/             README images
+├── .github/workflows/build.yml   desktop matrix + Android job
+└── release/                      built app, DMG and APK (git-ignored)
 ```
 
-Commands exposed to the front end: `load_projects`, `mark_initialized`, `save_project`, `delete_project`, `export_pdf`, `write_text_file`, `read_text_file`, `quit_app`.
+Tauri commands: `load_projects`, `mark_initialized`, `save_project`, `delete_project`, `export_pdf`, `write_text_file`, `read_text_file`, `load_settings`, `save_settings`, `voice_status`, `start_voice`, `stop_voice`, `download_voice_model`, `ai_classify`, `ai_test`, `quit_app`.
+
+Events emitted by Rust: `voice://state`, `voice://partial`, `voice://final`, `voice://level`, `voice://download`, and `scripto://flush-and-exit`.
 
 ---
 
 ## Scope and honest notes
 
 - Scripto is an original app inspired by the focused, distraction-free feel of classic screenwriting tools. It is **not affiliated with Celtx**, and it does not try to reproduce Celtx's cloud production suite.
-- There is **no cloud sync, account system, real-time collaboration, revision-colour workflow, storyboard tool or production breakdown export**. Everything is local to the device.
-- iOS is not built (macOS, Windows, Linux and Android are the targets).
-- Fountain export covers the core screenplay elements. Shot and General blocks become forced action lines and are best preserved through the `.scripto` backup; dual dialogue is not implemented.
-- PDF/preview text is drawn in Courier (Windows-1252). Accented Latin characters work; non-Latin scripts are shown as `?` in preview/PDF while remaining intact in the editor and backups.
-- Windows and Linux installers are configured but were not compiled on this Mac; use the workflow or build on those systems. The Android APK was built, signed and smoke-tested on an Android 16 arm64 emulator (not on physical hardware).
-- Autosave is 450 ms; explicit flushes cover Back, close, quit, and backgrounding. A hard crash within that window could lose the last keystroke.
+- No cloud sync, account system, real-time collaboration, revision colours, storyboards or production breakdown exports. Everything except optional AI formatting is local.
+- iOS is not built. Windows and Linux installers are configured and covered by the workflow, but were not compiled on this Mac.
+- Dictation is English-only. The speech model is a community model and will make occasional word errors, especially with names, heavy accents or noisy rooms; initial letters and punctuation from the model are normalised by the formatter.
+- The model download is ~71 MB on disk (earlier copy said 55 MB; the actual assets are 71 MB). The desktop app grew from ~6.4 MB to ~27 MB because the on-device speech runtime is statically linked into the binary; the speech model itself is downloaded on demand.
+- Automatic **self-update** works on desktop. Android cannot self-install through Tauri's updater; download the new APK from GitHub Releases. In-app update checks on Android explain this.
+- PDF/preview text is drawn in Courier (Windows-1252). Accented Latin characters work; non-Latin scripts become `?` in preview/PDF while remaining intact in the editor and backups. The dictation model outputs English Latin text.
+- Fountain export covers core elements; Shot/General blocks become forced action lines, so use `.scripto` backups for full fidelity. Dual dialogue is not implemented.
+- AI formatting sends finalized line text (not audio) to the endpoint you configure when enabled. Low effort is requested but reasoning models can still add a second or two; if that matters, turn AI off for instant local formatting.
+- Autosave is 450 ms with explicit flushes on Back, Done, close, quit and backgrounding. A hard crash inside that window can lose the last keystroke.
 
 ---
 
-## Credits
+## Credits and licences
 
-- Built with [Tauri 2](https://tauri.app), [React](https://react.dev), [Vite](https://vite.dev), [printpdf](https://github.com/fschutt/printpdf) and [lucide](https://lucide.dev) icons.
-- Bundled fonts via Fontsource: **Fraunces** (display), **DM Sans** (interface) and **Courier Prime** (screenplay) — all SIL Open Font License.
-- App icon drawn by `scripts/make_icon.py` (a cream page with a coral fold).
+- Built with [Tauri 2](https://tauri.app), [React](https://react.dev), [Vite](https://vite.dev), [printpdf](https://github.com/fschutt/printpdf), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [cpal](https://github.com/RustAudio/cpal), [ureq](https://github.com/algesten/ureq) and [lucide](https://lucide.dev) icons.
+- Bundled UI fonts via Fontsource: **Fraunces** (display), **DM Sans** (interface) and **Courier Prime** (screenplay) — SIL Open Font License.
+- **Speech model:** *Kroko ASR Community English* streaming Zipformer, exported for sherpa-onnx by Kroko AI — <https://huggingface.co/Banafo/Kroko-ASR> — licensed **CC-BY-SA 4.0**. The four model files are redistributed unmodified on the `voice-model-v1` release; Scripto's own code is separate from the model.
+- App icon drawn by `scripts/make_icon.py`.
 - Sample script **The Last Ferry** is original filler content written for this project.

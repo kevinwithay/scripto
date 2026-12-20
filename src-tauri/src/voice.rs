@@ -476,10 +476,10 @@ fn run_session(
     emit_state(app, "listening", None);
 
     let mut pcm_16k: Vec<f32> = Vec::with_capacity(CHUNK_SAMPLES * 4);
+    let finalize_on_stop: bool;
     let mut last_partial = String::new();
     let mut last_partial_emit = Instant::now() - Duration::from_secs(1);
     let mut last_level_emit = Instant::now() - Duration::from_secs(1);
-    let mut finalize_on_stop = true;
 
     loop {
         // Control commands take priority so Done / Discard feel instant.
