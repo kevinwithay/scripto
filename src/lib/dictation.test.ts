@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { classifyDictation, pendingCueFromBlocks } from './dictation';
+import { classifyDictation, type DictationContext, pendingCueFromBlocks } from './dictation';
 
 const ctx = { pendingCue: false };
 
 function summary(text: string, pending = false) {
   return classifyDictation(text, { pendingCue: pending }).blocks.map((b) => [b.type, b.text]);
+}
+
+function summaryWith(text: string, ctx: DictationContext) {
+  return classifyDictation(text, ctx).blocks.map((b) => [b.type, b.text]);
 }
 
 describe('scene headings', () => {
@@ -77,6 +81,161 @@ describe('scene headings', () => {
   });
 });
 
+describe('inferring scenes from descriptive speech', () => {
+  it('opens INT. LIVING ROOM when a couple is described sitting in the living room', () => {
+    expect(summary("There's a married couple sitting in the living room.")).toEqual([
+      ['scene_heading', 'INT. LIVING ROOM - DAY'],
+      ['action', "There's a married couple sitting in the living room."],
+    ]);
+    expect(summary('A married couple is sitting in the living room at night.')).toEqual([
+      ['scene_heading', 'INT. LIVING ROOM - NIGHT'],
+      ['action', 'A married couple is sitting in the living room at night.'],
+    ]);
+  });
+
+  it('does not repeat a heading when the script is already in that scene', () => {
+    const result = classifyDictation('A married couple is sitting in the living room.', {
+      pendingCue: false,
+      currentScene: 'INT. LIVING ROOM - DAY',
+    });
+    expect(result.blocks).toEqual([
+      { type: 'action', text: 'A married couple is sitting in the living room.' },
+    ]);
+    const other = classifyDictation('A man washes dishes in the kitchen.', {
+      pendingCue: false,
+      currentScene: 'INT. LIVING ROOM - DAY',
+    });
+    expect(other.blocks.map((b) => [b.type, b.text])).toEqual([
+      ['scene_heading', 'INT. KITCHEN - DAY'],
+      ['action', 'A man washes dishes in the kitchen.'],
+    ]);
+  });
+
+  it('keeps dialogue when a cue is waiting, even if the line mentions a room', () => {
+    expect(
+      summaryWith('I am in the living room.', { pendingCue: true }),
+    ).toEqual([['dialogue', 'I am in the living room.']]);
+  });
+
+  it('detects exterior places from prepositions', () => {
+    expect(summary('We see a man walking down the street.')).toEqual([
+      ['scene_heading', 'EXT. STREET - DAY'],
+      ['action', 'We see a man walking down the street.'],
+    ]);
+    expect(summary('A car pulls up outside the house at night.')).toEqual([
+      ['scene_heading', 'EXT. HOUSE - NIGHT'],
+      ['action', 'A car pulls up outside the house at night.'],
+    ]);
+    expect(summary('Inside a coffee shop, a barista wipes the counter.')).toEqual([
+      ['scene_heading', 'INT. COFFEE SHOP - DAY'],
+      ['action', 'Inside a coffee shop, a barista wipes the counter.'],
+    ]);
+  });
+
+  it('opens a living-room scene from a longer dictated paragraph and does not repeat it', () => {
+    const first = summaryWith(
+      'Kevin and Aura sitting in the living room. Today is the anniversary, but Kevin has long forgotten and has forgotten to wish his wife.',
+      { pendingCue: false },
+    );
+    expect(first).toEqual([
+      ['scene_heading', 'INT. LIVING ROOM - DAY'],
+      ['action', 'Kevin and Aura sitting in the living room. Today is the anniversary, but Kevin has long forgotten and has forgotten to wish his wife.'],
+    ]);
+    const next = summaryWith(
+      "Happy anniversary. So Nora, his wife, is just watching a movie in the living room called Death of a Unicorn, and then she glances at him the whole time.",
+      { pendingCue: false, currentScene: 'INT. LIVING ROOM - DAY' },
+    );
+    expect(next).toEqual([
+      ['action', "Happy anniversary. So Nora, his wife, is just watching a movie in the living room called Death of a Unicorn, and then she glances at him the whole time."],
+    ]);
+  });
+
+  it('treats a bare place name or place phrase as a scene heading', () => {
+    expect(summary('Living room, night.')).toEqual([['scene_heading', 'INT. LIVING ROOM - NIGHT']]);
+    expect(summary('On the bus, morning.')).toEqual([['scene_heading', 'INT. BUS - MORNING']]);
+    expect(summary('The park at sunset.')).toEqual([['scene_heading', 'EXT. PARK - SUNSET']]);
+  });
+});
+
+describe('freeform storytelling', () => {
+  it('turns a spoken scene description into a heading, action and dialogue', () => {
+    const transcript =
+      'On an exterior shot of. A HDB building. Two characters are walking on the. ' +
+      "Playground and then one of the characters called Jane and she says to Mary What's the day like today.";
+    expect(summary(transcript)).toEqual([
+      ['scene_heading', 'EXT. HDB BUILDING - DAY'],
+      ['action', 'Two characters are walking on the playground.'],
+      ['character', 'JANE'],
+      ['dialogue', "What's the day like today?"],
+    ]);
+  });
+
+  it('handles an interior shot opening with a time of day', () => {
+    expect(
+      summary('We open on an interior shot of a coffee shop at night, rain drums on the windows.'),
+    ).toEqual([
+      ['scene_heading', 'INT. COFFEE SHOP - NIGHT'],
+      ['action', 'Rain drums on the windows.'],
+    ]);
+    expect(summary('On an interior shot of a kitchen. Mara is washing dishes.')).toEqual([
+      ['scene_heading', 'INT. KITCHEN - DAY'],
+      ['action', 'Mara is washing dishes.'],
+    ]);
+  });
+
+  it('reads "one of the characters called Name and she says to Listener" as dialogue', () => {
+    expect(
+      summary('Two kids are running across the yard and then one of the characters called Sam and he says to the others wait up.'),
+    ).toEqual([
+      ['action', 'Two kids are running across the yard.'],
+      ['character', 'SAM'],
+      ['dialogue', 'Wait up.'],
+    ]);
+  });
+
+  it('drops the listener from direct "Name says to Listener" speech', () => {
+    expect(summary('Daniel says to Maya, I said I would.')).toEqual([
+      ['character', 'DANIEL'],
+      ['dialogue', 'I said I would.'],
+    ]);
+  });
+
+  it('re-joins sentences broken on a dangling word by speech recognition', () => {
+    expect(summary('Two characters are walking on the. Playground and then Jane says to Mary, wait for me.')).toEqual([
+      ['action', 'Two characters are walking on the playground.'],
+      ['character', 'JANE'],
+      ['dialogue', 'Wait for me.'],
+    ]);
+  });
+});
+
+describe('Whisper-punctuated speech', () => {
+  it('handles comma-separated shot intros from Whisper', () => {
+    expect(
+      summary(
+        'Okay, so we open on an exterior shot of a school at night, two kids are running across the yard, and one of them called Sam says to the other, "Wait up."',
+      ),
+    ).toEqual([
+      ['scene_heading', 'EXT. SCHOOL - NIGHT'],
+      ['action', 'Two kids are running across the yard.'],
+      ['character', 'SAM'],
+      ['dialogue', 'Wait up.'],
+    ]);
+  });
+
+  it('handles comma-separated natural headings and quoted dialogue', () => {
+    expect(
+      summary('Interior coffee shop, night, rain drums on the awning, Mara says softly, "You came."'),
+    ).toEqual([
+      ['scene_heading', 'INT. COFFEE SHOP - NIGHT'],
+      ['action', 'Rain drums on the awning.'],
+      ['character', 'MARA'],
+      ['parenthetical', '(softly)'],
+      ['dialogue', 'You came.'],
+    ]);
+  });
+});
+
 describe('transitions and shots', () => {
   it('recognises standard transitions', () => {
     expect(summary('Cut to.')).toEqual([['transition', 'CUT TO:']]);
@@ -88,8 +247,12 @@ describe('transitions and shots', () => {
   });
 
   it('leaves non-transition sentences as action', () => {
-    expect(summary('Cut to the kitchen.')).toEqual([['action', 'Cut to the kitchen.']]);
     expect(summary('The lights fade out slowly.')).toEqual([['action', 'The lights fade out slowly.']]);
+  });
+
+  it('turns "cut to the <place>" into a scene heading', () => {
+    expect(summary('Cut to the kitchen.')).toEqual([['scene_heading', 'INT. KITCHEN - DAY']]);
+    expect(summary('Cut to the park at night.')).toEqual([['scene_heading', 'EXT. PARK - NIGHT']]);
   });
 
   it('recognises natural camera shots', () => {

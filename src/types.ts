@@ -127,12 +127,21 @@ export interface AppSettings {
   sessionId: string;
 }
 
+export interface VoiceEngineStatus {
+  id: string;
+  installed: boolean;
+  sizeBytes: number;
+  version: string;
+}
+
 export interface VoiceStatus {
   modelInstalled: boolean;
   modelDir: string;
   active: boolean;
   supported: boolean;
   modelVersion: string;
+  engine: string;
+  engines: VoiceEngineStatus[];
 }
 
 export const DEFAULT_AI_BASE_URL = 'https://opencode.ai/inference/go/openai/v1';

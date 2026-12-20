@@ -1,6 +1,6 @@
 # Scripto
 
-**A lightweight screenwriting studio for macOS, Windows, Linux and Android — now with voice dictation, optional AI context from DeepSeek, and automatic updates.**
+**A lightweight screenwriting studio for macOS, Windows, Linux and Android — now with on-device voice dictation (Kroko or Whisper), optional AI context from DeepSeek, and automatic updates.**
 
 Scripto keeps the formatting out of your way so you can stay with the story. It is built with **Rust + Tauri 2** and a small **React + TypeScript** interface. There is no account, no cloud lock-in and no telemetry. Your scripts live as plain JSON files on your device.
 
@@ -13,17 +13,22 @@ Scripto keeps the formatting out of your way so you can stay with the story. It 
 | ![Editor](docs/screenshots/editor-light.png) | ![Outline](docs/screenshots/outline-light.png) |
 | **Breakdown** | **Preview & export** |
 | ![Breakdown](docs/screenshots/breakdown-light.png) | ![Preview & PDF export](docs/screenshots/preview-light.png) |
-| **Voice dictation on Android** | **Settings: voice, AI and updates** |
+| **Voice dictation on Android** | **Settings: Whisper engines & AI** |
 | ![Voice dictation on Android](docs/screenshots/voice-mobile.png) | ![Settings](docs/screenshots/settings-voice.png) |
-| **Library** | **Night desk** |
-| ![Library](docs/screenshots/library-light.png) | ![Dark editor](docs/screenshots/editor-dark.png) |
+| **Try AI formatting with text first** | **Library** |
+| ![Try AI with text](docs/screenshots/ai-preview.png) | ![Library](docs/screenshots/library-light.png) |
+| **Night desk** | **On a phone** |
+| ![Dark editor](docs/screenshots/editor-dark.png) | ![Mobile editor](docs/screenshots/editor-mobile.png) |
 
 ---
 
-## What's new in 0.2
+## What's new in 0.3
 
 - **Voice dictation.** Press **Dictate** (or `⌘⇧M` / `Ctrl+Shift+M`), speak naturally, pause, and watch properly formatted screenplay blocks land on the page. Speech recognition runs entirely on your device.
+- **Whisper engines for fewer misheard words.** **Settings → Voice dictation** now offers three on-device engines: **Kroko Zipformer** (fast, streaming, ~71 MB), **Whisper Base English** (~161 MB) and **Whisper Small English** (~376 MB). Download one and it becomes the active engine; switch back any time with **Use**.
 - **Context-aware formatting.** Scripto decides whether what you said is action, dialogue, a character cue, a parenthetical, a scene heading, a transition or a shot — from how you phrase it and what is already on the page. The local formatter works offline; plug in your **OpenCode Go DeepSeek** API key to let AI read the scene context for the trickier lines.
+- **Scenes from natural descriptions (0.3).** *"There's a married couple sitting in the living room."* now opens `INT. LIVING ROOM - DAY` and keeps the sentence as action when your script isn't already in that room. *"We see a man walking down the street"* opens `EXT. STREET - DAY`; *"Cut to the kitchen"* becomes `INT. KITCHEN - DAY`. Freeform storytelling like *"one of the characters called Sam says to the other, wait up"* becomes a character cue and dialogue locally, and the formatter knows which scene you're already in so it doesn't repeat headings.
+- **Try the AI with text first.** In **Settings → AI context**, type what you would say and press **Format with AI** to preview the blocks before you dictate. **On-device result** shows the offline rules side by side for comparison.
 - **Automatic updates.** Scripto checks GitHub Releases quietly, downloads and installs a new version in the background, and shows a **Restart & update** card when it is ready.
 - **Settings** for voice, AI and updates, from the library sidebar, the mobile settings icon, or the editor's `⋯` menu.
 
@@ -33,13 +38,26 @@ Scripto keeps the formatting out of your way so you can stay with the story. It 
 
 ### How it works
 
-1. Open **Settings → Voice dictation** (sidebar, mobile gear icon, or `⋯` menu) and choose **Download model**. The one-time download is about **71 MB**.
+1. Open **Settings → Voice dictation** (sidebar, mobile gear icon, or `⋯` menu) and download the speech engine you want. Kroko is the smallest; Whisper Base or Whisper Small trade a larger one-time download for better accuracy with names and messy speech. Kroko may already be installed from an earlier version.
 2. Open a script, put the caret where you want to start (or just start at the end), and press **Dictate** in the top bar.
-3. Speak. A dark voice dock appears above the status bar with live levels, your current partial words, and a chip showing whether formatting is **On-device** or using **DeepSeek context**.
-4. Pause for about a second. The line is finalized, classified, inserted as screenplay blocks, and the newest block scrolls into view.
+3. Speak. A dark voice dock appears above the status bar with live levels, your current partial words (with Kroko's streaming engine), and a chip showing whether formatting is **On-device** or using **DeepSeek context**.
+4. Pause for about a second. The phrase is recognized, classified, inserted as screenplay blocks, and the newest block scrolls into view.
 5. Press **Done** to flush the last words, or **Discard** to drop the unfinished line. `⌘M`/`Ctrl+Shift+M`, or clicking the red **Done** button in the top bar, finishes too. Switching to Outline or Breakdown also finishes cleanly.
 
-Audio is captured with `cpal` and transcribed by a streaming **Kroko ASR Community English** Zipformer model running locally through `sherpa-onnx`. Audio never leaves your device. The frontend receives partial transcripts, level values, finalized lines and state changes as Tauri events and formats them into blocks in the editor, where normal undo (`⌘Z`) steps back through each spoken insertion.
+Audio is captured with `cpal` and transcribed on-device through `sherpa-onnx`. Audio never leaves your device. The frontend receives partial transcripts, levels, finalized lines and state changes as Tauri events and formats them into blocks in the editor, where normal undo (`⌘Z`) steps back through each spoken insertion.
+
+### Speech engines
+
+| Engine | Download | How it behaves |
+| --- | --- | --- |
+| **Kroko Zipformer** (default, recommended on phones) | ~71 MB | Streaming *Kroko ASR Community English*. Shows partial words while you speak and commits a line after a short pause. |
+| **Whisper Base English** | ~161 MB | OpenAI Whisper Base (int8 ONNX via sherpa-onnx). Decodes each phrase after you pause; usually better with names, punctuation and messy speech. |
+| **Whisper Small English** | ~376 MB | OpenAI Whisper Small (int8 ONNX). The most accurate of the three, with slightly more wait per phrase and a bigger download. |
+
+- Pick the engine (or download it) in **Settings → Voice dictation**. A freshly downloaded engine becomes active automatically; an installed engine can be switched with **Use**. While a download is running the other download buttons are disabled. Switching engines is disabled during a live dictation.
+- Whisper is non-streaming: while you speak you see the level bars, not partial words. **Silero VAD** (a small 630 KB on-device voice-activity model downloaded alongside Whisper) segments speech; a pause of about 0.7 s closes a phrase, and a 24 s maximum caps long monologues. Each phrase is decoded on a worker thread, so you can keep talking while the previous one is being recognized. **Done** flushes and decodes the in-progress phrase.
+- Whisper output is punctuated with commas and quotes; the local formatter handles that style too (e.g. `Interior coffee shop, night, rain drums on the awning, Mara says softly, "You came."`).
+- The chosen engine is stored in `active-engine.txt` under the app's `models/` folder. Kroko is the default until another engine is downloaded (or your saved choice is missing/uninstalled).
 
 ### Things you can say
 
@@ -63,6 +81,15 @@ Audio is captured with `cpal` and transcribed by a streaming **Kroko ASR Communi
 | "Rain falls, new paragraph, wind shakes the windows." | Two Action blocks |
 | "Are you coming question mark" | `Are you coming?` |
 | "Mara says she is coming tomorrow." | Action — reported speech, not dialogue |
+| "We open on an exterior shot of a school at night. Two kids are running across the yard, and one of them called Sam says to the other, wait up." | Scene heading `EXT. SCHOOL - NIGHT`, Action, Character `SAM`, Dialogue `Wait up.` |
+| "On an interior shot of a kitchen. Mara is washing dishes." | Scene heading `INT. KITCHEN - DAY`, Action |
+| "Daniel says to Maya, I said I would." | Character `DANIEL`, Dialogue `I said I would.` |
+| "There's a married couple sitting in the living room." | Scene heading `INT. LIVING ROOM - DAY`, Action — when the script isn't already in that room |
+| "A married couple is sitting in the living room at night." | Scene heading `INT. LIVING ROOM - NIGHT`, Action |
+| "We see a man walking down the street." | Scene heading `EXT. STREET - DAY`, Action |
+| "Inside a coffee shop, a barista wipes the counter." | Scene heading `INT. COFFEE SHOP - DAY`, Action |
+| "Cut to the kitchen." | Scene heading `INT. KITCHEN - DAY` (heading only) |
+| "Living room, night." / "On the bus, morning." | Scene heading `INT. LIVING ROOM - NIGHT` / `INT. BUS - MORNING` |
 
 More behaviour:
 
@@ -71,7 +98,10 @@ More behaviour:
 - Parenthetical adverbs and whisper/shout/mutter verbs become parentheticals automatically.
 - Headings with a missing place or time use placeholders (`INT. LOCATION - DAY`) that you can edit normally.
 - Voice insertion replaces an empty placeholder block instead of leaving a blank line before it. If you click another block while dictating, the next inserted line anchors there instead.
-- Dictation is currently **English** (the community model is English-only). The parser and model path are separate, so more languages can be added later.
+- **Place inference.** A descriptive line that names a place (`in the living room`, `on the street`, `at the coffee shop`, `outside the house`, `in the car`, `in the park`, `on the rooftop`, `at home`, …) opens a scene heading before the action when the script isn't already in that location. Interior vs exterior is inferred from the preposition and the place (`in/inside` → `INT.`, `outside/on the street` → `EXT.`); time of day comes from words like night, morning, sunset or dawn, defaulting to DAY. If the nearest scene heading at the caret already matches (same INT/EXT and place), no duplicate heading is added — the line stays action. While a character cue is waiting for dialogue, a line that mentions a room stays dialogue.
+- Recognition commits on short pauses. With Kroko, Scripto holds those chunks for about 950 ms so a sentence split across two pauses still reaches the formatter as one complete thought (**Done** flushes immediately). With Whisper each completed phrase is already whole, so finals land after ~150 ms.
+- Spoken questions (*"What's the day like today"*) get a question mark even when the recognizer writes a full stop.
+- Dictation is currently **English** (all three engines are English models). The parser and engine path are separate, so more languages can be added later.
 
 ### Optional AI context (OpenCode Go · DeepSeek)
 
@@ -81,11 +111,13 @@ The built-in formatter is deterministic, offline and unit tested. For natural ph
 2. Paste your **OpenCode Go API key**. Defaults are already filled in:
    - Endpoint: `https://opencode.ai/inference/go/openai/v1`
    - Model: `deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214)
-3. Optionally press **Test connection**. Save.
+3. Press **Test connection** to check the key and model, then **Save**.
+4. Before you dictate, try it in **Try it with text first** (same panel): type what you would say or paste a transcript, then press **Format with AI** to see the exact blocks the AI would place. Press **On-device result** to compare with the offline rules. The preview uses the key and endpoint currently in the form, even before saving, and sends only the text you typed.
 
 What happens when it is on:
 
 - Each finalized **line of text** (never audio), along with whether a character cue is waiting and the last few blocks, is sent to `POST {endpoint}/chat/completions` with your key and the required `x-opencode-session` header.
+- The model is told to reorganise freeform storytelling into screenplay grammar — scene descriptions become scene headings and action, and "X says to Y, …" becomes a character cue for X, a parenthetical if needed, and dialogue — while staying faithful to the writer's words.
 - The model returns strict JSON blocks plus `pendingCue`; Scripto validates and normalises them before inserting.
 - If the endpoint is unreachable, the key is wrong, the quota is hit, or the model returns something unusable, Scripto silently falls back to the on-device formatter for 15–30 seconds (the dock chip says **Local fallback**) and never blocks your dictation. No toast spam.
 - Low reasoning effort is requested to keep calls fast and cheap; a gateway that rejects that parameter gets one automatic retry without it.
@@ -106,7 +138,7 @@ On **desktop** (macOS, Windows, Linux), Scripto uses Tauri's updater with its ow
 - **Restart:** when the update is installed, a card in the bottom-right shows *“Scripto vX is ready”* with **Restart & update**. Clicking it flushes unsaved edits and relaunches. Quitting normally and reopening also loads the new version.
 - **Signing:** every updater artifact is signed with the project's minisign key. The public key is embedded in `tauri.conf.json`; the updater refuses anything whose signature does not match.
 - **Manual check:** **Settings → Updates → Check now** (and the status line there) always works, even when automatic checks are off.
-- **Verified end to end:** the v0.2.0 macOS app was launched, detected v0.2.1 on its own, installed it in the background, showed the *“Scripto v0.2.1 is ready”* card, and after **Restart & update** relaunched as v0.2.1.
+- **Verified end to end:** the v0.2.0 macOS app was launched, detected v0.2.1 on its own, installed it in the background, showed the *“Scripto v0.2.1 is ready”* card, and after **Restart & update** relaunched as v0.2.1. The same flow was repeated from v0.2.1 → v0.3.0.
 
 **Android update path:** Tauri's official updater does not support Android, so the Android app does not self-install. It tells you to download the new APK from [GitHub Releases](https://github.com/kevinwithay/scripto/releases/latest) (Settings → Updates → Check now explains this too). Install it over the existing app; your projects stay in place.
 
@@ -124,13 +156,13 @@ On **desktop** (macOS, Windows, Linux), Scripto uses Tauri's updater with its ow
 3. Write `latest.json` and attach it, the `.tar.gz`, the `.sig`, the DMG and the Android APK to the GitHub Release tagged `vX.Y.Z`:
    ```json
    {
-     "version": "0.2.0",
+     "version": "0.3.0",
      "notes": "What changed in this release.",
      "pub_date": "2026-12-20T12:00:00Z",
      "platforms": {
        "darwin-aarch64": {
          "signature": "<contents of Scripto.app.tar.gz.sig>",
-         "url": "https://github.com/kevinwithay/scripto/releases/download/v0.2.0/Scripto.app.tar.gz"
+         "url": "https://github.com/kevinwithay/scripto/releases/download/v0.3.0/Scripto.app.tar.gz"
        }
      }
    }
@@ -191,11 +223,11 @@ In [`release/`](release/) on the maintainer's Mac (git-ignored):
 
 | Platform | File | Notes |
 | --- | --- | --- |
-| macOS (Apple Silicon) | `release/Scripto.app` | ~27 MB app bundle (includes the on-device speech runtime). |
-| macOS (Apple Silicon) | `release/Scripto_0.2.1_arm64.dmg` | Drag-to-Applications disk image. |
-| Android 8.0+ (arm64) | `release/Scripto_0.2.1_arm64.apk` | Signed release APK, ~47 MB. |
+| macOS (Apple Silicon) | `release/Scripto.app` | ~28 MB app bundle (includes the on-device speech runtime). |
+| macOS (Apple Silicon) | `release/Scripto_0.3.0_arm64.dmg` | Drag-to-Applications disk image. |
+| Android 8.0+ (arm64) | `release/Scripto_0.3.0_arm64.apk` | Signed release APK, ~47 MB. |
 
-GitHub Releases on [kevinwithay/scripto](https://github.com/kevinwithay/scripto/releases) hold the current files (latest: **v0.2.1**) plus the updater `.tar.gz`, `.sig` and `latest.json`, and the separately tagged **voice-model-v1** release holds the four speech-model files the app downloads on first use.
+GitHub Releases on [kevinwithay/scripto](https://github.com/kevinwithay/scripto/releases) hold the current files (latest: **v0.3.0**) plus the updater `.tar.gz`, `.sig` and `latest.json`. The tagged **voice-model-v1** release holds the four Kroko speech-model files, and the pre-release **voice-model-v2** holds the six Whisper Base / Small files plus the shared Silero VAD model that the app downloads on demand.
 
 > macOS builds are ad-hoc signed and **not notarized** (no Apple Developer ID). They run locally; for general distribution sign with a Developer ID and notarize. The Android APK is signed with a local upload key — use your own key for Google Play. Windows and Linux installers are configured in the workflow but are not compiled on this Mac.
 
@@ -245,7 +277,9 @@ Minimum Android version is **8.0 (API 26)** because the microphone backend uses 
 
 Signing: create a keystore and `src-tauri/gen/android/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`); both are git-ignored. The workflow reads them from `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, `ANDROID_STORE_PASSWORD`.
 
-The speech model is **not** bundled in the APK or desktop app. At runtime Scripto downloads these files into its app-data folder `models/kroko-en/` and verifies each SHA-256 before use:
+The speech models are **not** bundled in the APK or desktop app. At runtime Scripto downloads the chosen engine into its app-data `models/<engine>/` folder and verifies each SHA-256 before use.
+
+**Kroko ASR Community English** — `https://github.com/kevinwithay/scripto/releases/download/voice-model-v1/`:
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
@@ -254,7 +288,23 @@ The speech model is **not** bundled in the APK or desktop app. At runtime Script
 | `joiner.onnx` | 336,817 | `d406f616736350e2a7df3e39398b78eb2fc1a2ca6973a19d3853fa3227e25b52` |
 | `tokens.txt` | 6,310 | `396dbeb5f4858875690716084f54e90d339679d0ba3e6b5b584f3d7589254d2d` |
 
-They are served from `https://github.com/kevinwithay/scripto/releases/download/voice-model-v1/`.
+**Whisper Base English (int8) + Silero VAD** — `https://github.com/kevinwithay/scripto/releases/download/voice-model-v2/`:
+
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| `whisper-base-en-encoder.int8.onnx` | 29,120,534 | `ef6b936f4c9b1d90a3b68634b60c4ed8576b26172b33c2535ec0e933c9edb823` |
+| `whisper-base-en-decoder.int8.onnx` | 130,669,978 | `f7162ad6db2dbef16cfaeaa7f945b9d7dd9c1b8d472f6aca82f2273d185e4d41` |
+| `whisper-base-en-tokens.txt` | 835,554 | `306cd27f03c1a714eca7108e03d66b7dc042abe8c258b44c199a7ed9838dd930` |
+| `silero_vad.onnx` | 643,854 | `9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6` |
+
+**Whisper Small English (int8) + Silero VAD** — `https://github.com/kevinwithay/scripto/releases/download/voice-model-v2/`:
+
+| File | Bytes | SHA-256 |
+| --- | --- | --- |
+| `whisper-small-en-encoder.int8.onnx` | 112,442,483 | `8bdac288f369aa94ee2194059238c465ed82ea9d47ee8fa4a8c0a891873e462f` |
+| `whisper-small-en-decoder.int8.onnx` | 262,223,042 | `710ccf890e10f3faa15f51ec346081a2723c9f3adb6e4da81c6573a5a6f877fb` |
+| `whisper-small-en-tokens.txt` | 835,554 | `306cd27f03c1a714eca7108e03d66b7dc042abe8c258b44c199a7ed9838dd930` |
+| `silero_vad.onnx` | 643,854 | `9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6` |
 
 ### Tests and QA
 
@@ -267,7 +317,7 @@ npm run qa:ui
 npm run qa:flows
 ```
 
-`scripts/qa.mjs` and `scripts/qa-extra.mjs` cover the library, typing rules, title page, preview, outline, breakdown, search, duplicate/delete, import, undo/redo, exports and responsive layouts at 1440, 960, 390 and 360 px. Set `CHROME_PATH` / `SCRIPTO_URL` to override the browser or server.
+`npm test` runs 64 Vitest tests across dictation rules (including freeform storytelling and scene inference), AI JSON parsing, pagination and Fountain. `cargo test --lib` runs 9 Rust tests (PDF layout/rendering and Whisper text cleanup). `scripts/qa.mjs` and `scripts/qa-extra.mjs` cover the library, typing rules, title page, preview, outline, breakdown, search, duplicate/delete, import, undo/redo, exports and responsive layouts at 1440, 960, 390 and 360 px. Set `CHROME_PATH` / `SCRIPTO_URL` to override the browser or server.
 
 ---
 
@@ -300,7 +350,7 @@ Scripto/
 │   └── styles/                   tokens, base, library, editor, views, dialogs, voice, responsive
 ├── src-tauri/
 │   ├── src/lib.rs                Tauri commands, save-first quit, macOS menu
-│   ├── src/voice.rs              cpal capture, sherpa-onnx streaming ASR, model download
+│   ├── src/voice.rs              cpal capture, Kroko streaming + Whisper engines, downloads
 │   ├── src/ai.rs                 OpenCode Go DeepSeek context formatting + connection test
 │   ├── src/settings.rs           app settings (owner-only permissions) + per-install session id
 │   ├── src/storage.rs            atomic per-project JSON storage
@@ -314,7 +364,7 @@ Scripto/
 └── release/                      built app, DMG and APK (git-ignored)
 ```
 
-Tauri commands: `load_projects`, `mark_initialized`, `save_project`, `delete_project`, `export_pdf`, `write_text_file`, `read_text_file`, `load_settings`, `save_settings`, `voice_status`, `start_voice`, `stop_voice`, `download_voice_model`, `ai_classify`, `ai_test`, `quit_app`.
+Tauri commands: `load_projects`, `mark_initialized`, `save_project`, `delete_project`, `export_pdf`, `write_text_file`, `read_text_file`, `load_settings`, `save_settings`, `voice_status`, `start_voice`, `stop_voice`, `download_voice_model`, `set_voice_engine`, `ai_classify`, `ai_preview`, `ai_test`, `quit_app`.
 
 Events emitted by Rust: `voice://state`, `voice://partial`, `voice://final`, `voice://level`, `voice://download`, and `scripto://flush-and-exit`.
 
@@ -325,8 +375,9 @@ Events emitted by Rust: `voice://state`, `voice://partial`, `voice://final`, `vo
 - Scripto is an original app inspired by the focused, distraction-free feel of classic screenwriting tools. It is **not affiliated with Celtx**, and it does not try to reproduce Celtx's cloud production suite.
 - No cloud sync, account system, real-time collaboration, revision colours, storyboards or production breakdown exports. Everything except optional AI formatting is local.
 - iOS is not built. Windows and Linux installers are configured and covered by the workflow, but were not compiled on this Mac.
-- Dictation is English-only. The speech model is a community model and will make occasional word errors, especially with names, heavy accents or noisy rooms; initial letters and punctuation from the model are normalised by the formatter.
-- The model download is ~71 MB on disk (earlier copy said 55 MB; the actual assets are 71 MB). The desktop app grew from ~6.4 MB to ~27 MB because the on-device speech runtime is statically linked into the binary; the speech model itself is downloaded on demand.
+- Dictation is English-only. Kroko is a fast community streaming model and will make more word errors on names, heavy accents or noisy rooms. Whisper Base (~161 MB) and Whisper Small (~376 MB) are offered as more accurate engines; Whisper is decoded phrase by phrase after a pause rather than word-by-word, and large downloads need a stable connection and free storage on phones. Even Whisper can mishear names or unusual words — use the AI context option or edit after dictating.
+- Model downloads are one-time and run on demand: Kroko ~71 MB, Whisper Base ~161 MB, Whisper Small ~376 MB. The desktop app is ~28 MB because the on-device speech runtime is statically linked into the binary; no speech model is bundled.
+- The offline formatter is rule-based and intentionally deterministic. Place inference can be over-eager on an action line that mentions a different room (e.g. *"she stares at the kitchen"* while already in the living room); delete the extra heading with undo, or turn on AI context for scene-aware formatting.
 - Automatic **self-update** works on desktop. Android cannot self-install through Tauri's updater; download the new APK from GitHub Releases. In-app update checks on Android explain this.
 - PDF/preview text is drawn in Courier (Windows-1252). Accented Latin characters work; non-Latin scripts become `?` in preview/PDF while remaining intact in the editor and backups. The dictation model outputs English Latin text.
 - Fountain export covers core elements; Shot/General blocks become forced action lines, so use `.scripto` backups for full fidelity. Dual dialogue is not implemented.
@@ -339,6 +390,8 @@ Events emitted by Rust: `voice://state`, `voice://partial`, `voice://final`, `vo
 
 - Built with [Tauri 2](https://tauri.app), [React](https://react.dev), [Vite](https://vite.dev), [printpdf](https://github.com/fschutt/printpdf), [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [cpal](https://github.com/RustAudio/cpal), [ureq](https://github.com/algesten/ureq) and [lucide](https://lucide.dev) icons.
 - Bundled UI fonts via Fontsource: **Fraunces** (display), **DM Sans** (interface) and **Courier Prime** (screenplay) — SIL Open Font License.
-- **Speech model:** *Kroko ASR Community English* streaming Zipformer, exported for sherpa-onnx by Kroko AI — <https://huggingface.co/Banafo/Kroko-ASR> — licensed **CC-BY-SA 4.0**. The four model files are redistributed unmodified on the `voice-model-v1` release; Scripto's own code is separate from the model.
+- **Kroko speech model:** *Kroko ASR Community English* streaming Zipformer, exported for sherpa-onnx by Kroko AI — <https://huggingface.co/Banafo/Kroko-ASR> — licensed **CC-BY-SA 4.0**. The four model files are redistributed unmodified on the `voice-model-v1` release; Scripto's own code is separate from the model.
+- **Whisper speech models:** OpenAI Whisper *Base English* and *Small English*, converted to int8 ONNX for sherpa-onnx (k2-fsa/sherpa-onnx `asr-models` release) — OpenAI Whisper is **MIT** licensed. The six files are redistributed unmodified on the pre-release `voice-model-v2`; Scripto's own code is separate from the model.
+- **Voice activity:** *Silero VAD* (`silero_vad.onnx`, MIT licensed — <https://github.com/snakers4/silero-vad>), distributed through the sherpa-onnx `asr-models` release and redistributed unmodified on `voice-model-v2`.
 - App icon drawn by `scripts/make_icon.py`.
 - Sample script **The Last Ferry** is original filler content written for this project.

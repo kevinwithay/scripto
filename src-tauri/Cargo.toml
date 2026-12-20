@@ -1,6 +1,6 @@
 [package]
 name = "scripto"
-version = "0.2.1"
+version = "0.3.0"
 description = "A lightweight, beautiful screenwriting studio"
 authors = ["Scripto"]
 edition = "2021"

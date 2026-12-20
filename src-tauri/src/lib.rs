@@ -71,10 +71,15 @@ fn stop_voice(finalize: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn download_voice_model(app: tauri::AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || voice::download_blocking(&app))
+async fn download_voice_model(app: tauri::AppHandle, engine: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || voice::download_blocking(&app, engine))
         .await
         .map_err(|e| format!("The model download stopped unexpectedly: {e}"))?
+}
+
+#[tauri::command]
+fn set_voice_engine(app: tauri::AppHandle, engine: String) -> Result<voice::VoiceStatus, String> {
+    voice::set_engine(&app, &engine)
 }
 
 /* -------------------------------- AI -------------------------------- */
@@ -92,6 +97,31 @@ async fn ai_classify(
     tauri::async_runtime::spawn_blocking(move || ai::classify(&settings, &transcript, &context))
         .await
         .map_err(|e| format!("The AI request stopped unexpectedly: {e}"))?
+}
+
+/// Try the AI formatter on typed or pasted text using the current (possibly
+/// unsaved) Settings values. Used by "Try it with text" in Settings.
+#[tauri::command]
+async fn ai_preview(
+    settings: VoiceAiSettings,
+    session_id: Option<String>,
+    transcript: String,
+    context: ai::AiContext,
+) -> Result<ai::AiReply, String> {
+    let sid = session_id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("ses_{}", uuid::Uuid::new_v4().simple()));
+    let mut preview = AppSettings {
+        voice_ai: settings,
+        auto_update: true,
+        session_id: sid,
+    };
+    // The preview button should work even if the writer has not switched the
+    // live-dictation toggle on yet.
+    preview.voice_ai.enabled = true;
+    tauri::async_runtime::spawn_blocking(move || ai::classify(&preview, &transcript, &context))
+        .await
+        .map_err(|e| format!("The AI preview stopped unexpectedly: {e}"))?
 }
 
 #[tauri::command]
@@ -300,8 +330,10 @@ pub fn run() {
             start_voice,
             stop_voice,
             download_voice_model,
+            set_voice_engine,
             ai_classify,
             ai_test,
+            ai_preview,
         ]);
 
     #[cfg(target_os = "macos")]

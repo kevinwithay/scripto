@@ -84,6 +84,9 @@ function voiceErrorMessage(error: unknown): string {
   return 'Something went wrong.';
 }
 
+const VOICE_BUFFER_MS = 950;
+const WHISPER_BUFFER_MS = 150;
+
 const TABS: { id: ProjectTab; label: string; icon: typeof SquarePen }[] = [
   { id: 'write', label: 'Write', icon: SquarePen },
   { id: 'outline', label: 'Outline', icon: LayoutGrid },
@@ -257,6 +260,10 @@ export function EditorView({
   const [voicePhase, setVoicePhase] = useState<'idle' | VoiceDockPhase>('idle');
   const voicePhaseRef = useRef<'idle' | VoiceDockPhase>('idle');
   const [voicePartial, setVoicePartial] = useState('');
+  const [voiceBuffered, setVoiceBuffered] = useState('');
+  const voiceBufferRef = useRef('');
+  const voiceBufferTimerRef = useRef<number | null>(null);
+  const voiceBufferMsRef = useRef(VOICE_BUFFER_MS);
   const [voiceLevel, setVoiceLevel] = useState(0);
   const [voiceMode, setVoiceMode] = useState<VoiceDockMode>('local');
   const voiceAnchorRef = useRef<string | null>(null);
@@ -312,10 +319,21 @@ export function EditorView({
   const processVoiceUtterance = useCallback(
     async (text: string, generation: number) => {
       if (generation !== voiceSessionRef.current) return;
-      const ctxBefore: DictationContext = { pendingCue: pendingCueRef.current };
       const cur = projectRef.current;
       let anchorIndex = voiceAnchorRef.current ? cur.blocks.findIndex((b) => b.id === voiceAnchorRef.current) : -1;
       if (anchorIndex < 0) anchorIndex = cur.blocks.length - 1;
+      let nearestScene: string | undefined;
+      for (let i = Math.min(anchorIndex, cur.blocks.length - 1); i >= 0; i -= 1) {
+        const block = cur.blocks[i];
+        if (block.type === 'scene_heading' && block.text.trim()) {
+          nearestScene = block.text.trim();
+          break;
+        }
+      }
+      const ctxBefore: DictationContext = {
+        pendingCue: pendingCueRef.current,
+        currentScene: nearestScene,
+      };
       const recentBlocks = cur.blocks
         .slice(Math.max(0, anchorIndex - 5), anchorIndex + 1)
         .filter((b) => b.text.trim())
@@ -363,18 +381,40 @@ export function EditorView({
     [insertVoiceBlocks],
   );
 
+  /** Send the buffered speech (one or more endpoint chunks) to be formatted. */
+  const flushVoiceBuffer = useCallback(() => {
+    if (voiceBufferTimerRef.current !== null) {
+      window.clearTimeout(voiceBufferTimerRef.current);
+      voiceBufferTimerRef.current = null;
+    }
+    const combined = voiceBufferRef.current.replace(/\s+/g, ' ').trim();
+    voiceBufferRef.current = '';
+    setVoiceBuffered('');
+    if (!combined || voiceDiscardRef.current) return;
+    const generation = voiceSessionRef.current;
+    voiceQueueRef.current = voiceQueueRef.current
+      .then(() => processVoiceUtterance(combined, generation))
+      .catch((error) => console.warn('Scripto could not format spoken words:', error));
+  }, [processVoiceUtterance]);
+
   const handleVoiceFinal = useCallback(
     (text: string) => {
       if (voiceDiscardRef.current) return;
       const trimmed = text.replace(/\s+/g, ' ').trim();
       setVoicePartial('');
       if (!trimmed) return;
-      const generation = voiceSessionRef.current;
-      voiceQueueRef.current = voiceQueueRef.current
-        .then(() => processVoiceUtterance(trimmed, generation))
-        .catch((error) => console.warn('Scripto could not format a spoken line:', error));
+      // The recognizer commits on short pauses. Hold the finalized chunks for
+      // a moment so a sentence split across two endpoints still reaches the
+      // formatter as one complete thought.
+      voiceBufferRef.current = voiceBufferRef.current ? `${voiceBufferRef.current} ${trimmed}` : trimmed;
+      setVoiceBuffered(voiceBufferRef.current);
+      if (voiceBufferTimerRef.current !== null) window.clearTimeout(voiceBufferTimerRef.current);
+      voiceBufferTimerRef.current = window.setTimeout(() => {
+        voiceBufferTimerRef.current = null;
+        flushVoiceBuffer();
+      }, voiceBufferMsRef.current);
     },
-    [processVoiceUtterance],
+    [flushVoiceBuffer],
   );
 
   const handleVoiceState = useCallback(
@@ -387,17 +427,19 @@ export function EditorView({
           setVoiceLevel(0);
         }
       } else if (payload.state === 'stopped') {
+        flushVoiceBuffer();
         setVoicePhaseBoth('idle');
         setVoicePartial('');
         setVoiceLevel(0);
       } else if (payload.state === 'error') {
+        flushVoiceBuffer();
         setVoicePhaseBoth('idle');
         setVoicePartial('');
         setVoiceLevel(0);
         onNotify(payload.message || 'Voice dictation stopped unexpectedly.', 'error');
       }
     },
-    [onNotify, setVoicePhaseBoth],
+    [flushVoiceBuffer, onNotify, setVoicePhaseBoth],
   );
 
   const finishDictation = useCallback(() => {
@@ -415,6 +457,12 @@ export function EditorView({
     const phase = voicePhaseRef.current;
     voiceDiscardRef.current = true;
     voiceSessionRef.current += 1;
+    if (voiceBufferTimerRef.current !== null) {
+      window.clearTimeout(voiceBufferTimerRef.current);
+      voiceBufferTimerRef.current = null;
+    }
+    voiceBufferRef.current = '';
+    setVoiceBuffered('');
     setVoicePartial('');
     setVoiceLevel(0);
     if (phase !== 'idle') {
@@ -446,6 +494,9 @@ export function EditorView({
         onOpenSettings('voice');
         return;
       }
+      // Whisper decodes each completed phrase, so there is no split-endpoint
+      // chunking to smooth over; land its finals almost immediately.
+      voiceBufferMsRef.current = status.engine?.startsWith('whisper') ? WHISPER_BUFFER_MS : VOICE_BUFFER_MS;
 
       // Choose where the dictation lands: after the focused block, or in
       // place of an empty placeholder (or at the end of the script).
@@ -464,6 +515,12 @@ export function EditorView({
       voiceAiBlockedUntilRef.current = 0;
       const ai = voiceSettingsRef.current.voiceAi;
       setVoiceMode(ai.enabled && ai.apiKey.trim() ? 'ai' : 'local');
+      if (voiceBufferTimerRef.current !== null) {
+        window.clearTimeout(voiceBufferTimerRef.current);
+        voiceBufferTimerRef.current = null;
+      }
+      voiceBufferRef.current = '';
+      setVoiceBuffered('');
       setVoicePartial('');
       setVoiceLevel(0);
       // Put the caret away so the on-screen keyboard does not cover the voice dock.
@@ -546,6 +603,7 @@ export function EditorView({
   // Release the microphone if the editor goes away.
   useEffect(
     () => () => {
+      if (voiceBufferTimerRef.current !== null) window.clearTimeout(voiceBufferTimerRef.current);
       if (voicePhaseRef.current !== 'idle') void stopVoice(false).catch(() => undefined);
     },
     [],
@@ -640,10 +698,11 @@ export function EditorView({
     onBack();
   };
 
+  const voicePreview = [voiceBuffered, voicePartial].filter(Boolean).join(' ');
   const voiceDock = showVoiceDock ? (
     <VoiceDock
       phase={voicePhase as VoiceDockPhase}
-      partial={voicePartial}
+      partial={voicePreview}
       level={voiceLevel}
       mode={voiceMode}
       title={voicePhase === 'finishing' ? 'Finishing…' : undefined}

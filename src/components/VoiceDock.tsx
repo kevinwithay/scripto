@@ -40,7 +40,7 @@ export function VoiceDock({
     body = partial;
   }
 
-  const modeLabel = mode === 'ai' ? 'DeepSeek context' : mode === 'fallback' ? 'Local fallback' : 'On-device formatting';
+  const modeLabel = mode === 'ai' ? 'DeepSeek context' : mode === 'fallback' ? 'Local fallback · Settings' : 'On-device · Add AI';
   const ModeIcon = mode === 'ai' ? Sparkles : Cpu;
 
   return (
@@ -72,18 +72,20 @@ export function VoiceDock({
           <span className="voice-dock-status">
             <i aria-hidden="true" /> {title || status}
           </span>
-          <span
+          <button
+            type="button"
             className={`voice-mode-chip is-${mode}`}
+            onClick={onOpenSettings}
             title={
               mode === 'ai'
-                ? 'Finalized lines are sent to your configured DeepSeek endpoint for context-aware formatting. Audio stays on this device.'
+                ? 'Finalized lines are sent to your configured DeepSeek endpoint for context-aware formatting. Audio stays on this device. Click for settings.'
                 : mode === 'fallback'
-                  ? 'The AI endpoint was unavailable, so this line used the on-device formatter.'
-                  : 'Lines are formatted with on-device rules. Add an AI key in Settings for smarter context.'
+                  ? 'The AI endpoint was unavailable, so this line used the on-device formatter. Click to check AI settings.'
+                  : 'Using on-device rules only. Click to add your DeepSeek key in Settings so freeform descriptions become scenes, action and dialogue.'
             }
           >
             <ModeIcon size={12} /> {modeLabel}
-          </span>
+          </button>
         </div>
         <p className={`voice-dock-text ${partial && listening ? 'is-partial' : ''}`}>{body}</p>
       </div>

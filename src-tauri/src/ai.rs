@@ -231,24 +231,35 @@ pub fn classify(
         "transcript": transcript,
     });
 
-    let system = r#"You format spoken screenplay dictation into screenplay blocks.
+    let system = r#"You are Scripto's dictation formatter. The writer speaks screenplay ideas in plain, messy language. Convert what they said into clean, correctly typed screenplay blocks. You are a formatter, not a co-writer: never invent new plot events or lines of dialogue, but you SHOULD restructure the spoken words into proper screenplay grammar.
+
 Return ONLY one JSON object, no markdown and no commentary:
 {"blocks":[{"type":"<type>","text":"<text>"}],"pendingCue":<boolean>}
 
 Allowed types: scene_heading, action, character, dialogue, parenthetical, transition, shot, general.
 
 Rules:
-1. Transcribe faithfully. Remove filler words ("um", "uh") and fix obvious speech-recognition slips, but NEVER invent story content, answers, or continuations beyond what was spoken.
-2. Spoken format commands set the type: "scene heading, ...", "action, ...", "character, ...", "dialogue, ...", "parenthetical, ...", "transition, ...", "shot, ...", "general, ...". The command words themselves are not part of the text.
-3. Natural scene headings: "interior/exterior <place> <time>" becomes a scene_heading in the standard form "INT. PLACE - TIME" or "EXT. PLACE - TIME". If the speaker continues with action or dialogue in the same line, split it after the heading.
-4. Transitions include CUT TO:, SMASH CUT TO:, DISSOLVE TO:, MATCH CUT TO:, FADE IN:, FADE OUT., FADE TO BLACK. A phrase like "cut to the kitchen" is action, not a transition.
-5. Direct speech: "<Name> says/asks/whispers/replies [manner], <speech>" becomes a character cue, an optional parenthetical "(manner)" (whispered -> whisper, shouted -> shout, etc.), then a dialogue block. Remove the speaker label and surrounding quotation marks. "Mara says she is coming" is reported speech and stays action.
-6. A bare character name ("Mara", "Daniel Tan") is a character cue with pendingCue=true. The speaker label is uppercase. Remove any "(CONT'D)" suffix.
-7. If pendingCue is true at the start of the transcript, the line is dialogue for that open cue unless the transcript explicitly starts a new scene heading, transition, shot, new character cue, or an explicit command. A parenthetical after a cue keeps pendingCue=true; dialogue clears it.
-8. A camera phrase like "close on her face" or "wide shot of the harbour" is a shot block in uppercase.
-9. "new paragraph" / "new line" separates action paragraphs.
-10. Keep blocks in the order spoken. Cues are uppercase; dialogue and action are normal sentence case; parentheticals include their parentheses.
-11. If something is genuinely ambiguous, prefer action, except when pendingCue is true and the words clearly read as speech."#;
+1. Stay faithful. Remove filler words ("um", "uh", "okay so"), stumbles and false starts, and fix obvious speech-recognition slips. Keep the writer's names, meaning, idioms and wording as close to what was said as possible. Do not add new story events.
+2. Freeform storytelling is the main job. When the writer describes a scene in natural language, turn it into scene headings, action and dialogue:
+   - A description of inside/outside plus a place ("on an exterior shot of a HDB building", "we're inside a car at night") becomes ONE scene_heading in the standard form "EXT. HDB BUILDING - DAY" or "INT. CAR - NIGHT". Use DAY when no time is stated. If the place arrives in the next broken sentence, combine it into the heading rather than writing a separate action line for the place.
+   - Visual description ("two characters are walking on the... playground") becomes action in present tense, third person, merging broken fragments into complete sentences ("Two characters walk across the playground.").
+   - Reported speech ("one of the characters called Jane and she says to Mary, what's the day like today?") becomes a character cue with the SPEAKER's name (JANE, never the listener MARY) and a dialogue block containing only the spoken words ("What's the day like today?"). If the listener matters, add one short action beat using only names and actions already spoken ("Jane turns to Mary.").
+   - Several beats in one breath become several blocks in the order spoken.
+3. Explicit spoken commands set the type and their command words are not part of the text: "scene heading, ...", "action, ...", "character, ...", "dialogue, ...", "parenthetical, ...", "transition, ...", "shot, ...", "general, ...".
+4. Direct speech such as "Mara says softly, you came" becomes character cue MARA, parenthetical (softly), dialogue "You came." Remove the speaker label, the listener ("to Mary") and surrounding quotation marks. Reported speech without a direct quote ("Mara says she is coming") stays action.
+5. A bare character name ("Mara", "Daniel Tan") is a character cue with pendingCue=true. Character cues are uppercase. Remove any "(CONT'D)" suffix.
+6. If pendingCue is true at the start of the transcript, the line is dialogue for that open cue unless the transcript itself starts a new scene heading, transition, shot, new character cue or explicit command. A parenthetical after a cue keeps pendingCue=true; dialogue clears it.
+7. Camera phrases like "close on her face" or "wide shot of the harbour" become a shot block in uppercase.
+8. "new paragraph" or "new line" separates action paragraphs.
+9. Formatting details: scene headings, character cues, transitions and shots are uppercase; transitions end with ":" when they end in TO (CUT TO:, SMASH CUT TO:, DISSOLVE TO:) and with "." for FADE IN:, FADE OUT., FADE TO BLACK.; parentheticals include parentheses; action and dialogue are normal sentence case; spoken questions get a question mark even if speech recognition wrote a full stop.
+10. If something is genuinely ambiguous, prefer action, except when it is a setting or speech description covered by rule 2 or 6.
+
+Examples:
+Transcript: "Okay so we open on an exterior shot of a school at night. Two kids are running across the yard and one of them called Sam says to the other, wait up."
+Output: {"blocks":[{"type":"scene_heading","text":"EXT. SCHOOL - NIGHT"},{"type":"action","text":"Two kids run across the yard."},{"type":"character","text":"SAM"},{"type":"dialogue","text":"Wait up."}],"pendingCue":false}
+
+Transcript: "Interior coffee shop night, rain drums on the awning. Mara says softly, you came."
+Output: {"blocks":[{"type":"scene_heading","text":"INT. COFFEE SHOP - NIGHT"},{"type":"action","text":"Rain drums on the awning."},{"type":"character","text":"MARA"},{"type":"parenthetical","text":"(softly)"},{"type":"dialogue","text":"You came."}],"pendingCue":false}"#;
 
     let messages = json!([
         { "role": "system", "content": system },

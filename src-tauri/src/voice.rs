@@ -1,9 +1,16 @@
 //! On-device voice dictation.
 //!
-//! Audio capture uses `cpal`; speech recognition uses a streaming Zipformer
-//! model through `sherpa-onnx`. Everything runs locally: raw audio never leaves
-//! the machine. Partial and finalized transcripts are emitted to the frontend
-//! as Tauri events, where they are formatted into screenplay blocks.
+//! Audio capture uses `cpal`; speech recognition runs locally through
+//! `sherpa-onnx`. Two engine families are supported:
+//!
+//! * **Kroko ASR Community English** — a streaming Zipformer that emits live
+//!   partial words and commits a line after a short pause.
+//! * **Whisper English (Base / Small)** — OpenAI Whisper models quantised to
+//!   int8, decoded phrase by phrase after voice-activity segmentation.
+//!
+//! Everything runs on-device: raw audio never leaves the machine. Partial and
+//! finalized transcripts are emitted to the frontend as Tauri events, where
+//! they are formatted into screenplay blocks.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -18,13 +25,18 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use sherpa_onnx::{LinearResampler, OnlineRecognizer, OnlineRecognizerConfig, OnlineStream};
+use sherpa_onnx::{
+    LinearResampler, OfflineRecognizer, OfflineRecognizerConfig, OnlineRecognizer,
+    OnlineRecognizerConfig, OnlineStream, VadModelConfig, VoiceActivityDetector,
+};
 use tauri::{AppHandle, Emitter, Manager};
 
-pub const MODEL_VERSION: &str = "voice-model-v1";
-pub const MODEL_DIR_NAME: &str = "kroko-en";
-const MODEL_BASE_URL: &str =
-    "https://github.com/kevinwithay/scripto/releases/download/voice-model-v1";
+pub const KROKO_ENGINE: &str = "kroko-en";
+pub const WHISPER_BASE_ENGINE: &str = "whisper-base-en";
+pub const WHISPER_SMALL_ENGINE: &str = "whisper-small-en";
+pub const DEFAULT_ENGINE: &str = KROKO_ENGINE;
+
+const ACTIVE_ENGINE_FILE: &str = "active-engine.txt";
 const TARGET_SAMPLE_RATE: u32 = 16000;
 const CHUNK_SAMPLES: usize = 1600; // 0.1 s at 16 kHz
 
@@ -34,7 +46,7 @@ struct ModelFile {
     sha256: &'static str,
 }
 
-const MODEL_FILES: &[ModelFile] = &[
+const KROKO_FILES: &[ModelFile] = &[
     ModelFile {
         name: "encoder.onnx",
         size: 70_092_599,
@@ -57,6 +69,103 @@ const MODEL_FILES: &[ModelFile] = &[
     },
 ];
 
+const WHISPER_BASE_FILES: &[ModelFile] = &[
+    ModelFile {
+        name: "whisper-base-en-encoder.int8.onnx",
+        size: 29_120_534,
+        sha256: "ef6b936f4c9b1d90a3b68634b60c4ed8576b26172b33c2535ec0e933c9edb823",
+    },
+    ModelFile {
+        name: "whisper-base-en-decoder.int8.onnx",
+        size: 130_669_978,
+        sha256: "f7162ad6db2dbef16cfaeaa7f945b9d7dd9c1b8d472f6aca82f2273d185e4d41",
+    },
+    ModelFile {
+        name: "whisper-base-en-tokens.txt",
+        size: 835_554,
+        sha256: "306cd27f03c1a714eca7108e03d66b7dc042abe8c258b44c199a7ed9838dd930",
+    },
+    ModelFile {
+        name: "silero_vad.onnx",
+        size: 643_854,
+        sha256: "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+    },
+];
+
+const WHISPER_SMALL_FILES: &[ModelFile] = &[
+    ModelFile {
+        name: "whisper-small-en-encoder.int8.onnx",
+        size: 112_442_483,
+        sha256: "8bdac288f369aa94ee2194059238c465ed82ea9d47ee8fa4a8c0a891873e462f",
+    },
+    ModelFile {
+        name: "whisper-small-en-decoder.int8.onnx",
+        size: 262_223_042,
+        sha256: "710ccf890e10f3faa15f51ec346081a2723c9f3adb6e4da81c6573a5a6f877fb",
+    },
+    ModelFile {
+        name: "whisper-small-en-tokens.txt",
+        size: 835_554,
+        sha256: "306cd27f03c1a714eca7108e03d66b7dc042abe8c258b44c199a7ed9838dd930",
+    },
+    ModelFile {
+        name: "silero_vad.onnx",
+        size: 643_854,
+        sha256: "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+    },
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EngineKind {
+    OnlineZipformer,
+    OfflineWhisper,
+}
+
+struct EngineSpec {
+    id: &'static str,
+    dir_name: &'static str,
+    base_url: &'static str,
+    version: &'static str,
+    kind: EngineKind,
+    files: &'static [ModelFile],
+}
+
+const ENGINES: &[EngineSpec] = &[
+    EngineSpec {
+        id: KROKO_ENGINE,
+        dir_name: "kroko-en",
+        base_url: "https://github.com/kevinwithay/scripto/releases/download/voice-model-v1",
+        version: "voice-model-v1",
+        kind: EngineKind::OnlineZipformer,
+        files: KROKO_FILES,
+    },
+    EngineSpec {
+        id: WHISPER_BASE_ENGINE,
+        dir_name: "whisper-base-en",
+        base_url: "https://github.com/kevinwithay/scripto/releases/download/voice-model-v2",
+        version: "voice-model-v2",
+        kind: EngineKind::OfflineWhisper,
+        files: WHISPER_BASE_FILES,
+    },
+    EngineSpec {
+        id: WHISPER_SMALL_ENGINE,
+        dir_name: "whisper-small-en",
+        base_url: "https://github.com/kevinwithay/scripto/releases/download/voice-model-v2",
+        version: "voice-model-v2",
+        kind: EngineKind::OfflineWhisper,
+        files: WHISPER_SMALL_FILES,
+    },
+];
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceEngineStatus {
+    pub id: String,
+    pub installed: bool,
+    pub size_bytes: u64,
+    pub version: String,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceStatus {
@@ -64,7 +173,9 @@ pub struct VoiceStatus {
     pub model_dir: String,
     pub active: bool,
     pub supported: bool,
-    pub model_version: &'static str,
+    pub model_version: String,
+    pub engine: String,
+    pub engines: Vec<VoiceEngineStatus>,
 }
 
 #[derive(Clone, Serialize)]
@@ -113,27 +224,114 @@ struct VoiceSession {
 static SESSION: Mutex<Option<VoiceSession>> = Mutex::new(None);
 
 /* ------------------------------------------------------------------ */
-/* Model files                                                         */
+/* Engine selection and model files                                    */
 /* ------------------------------------------------------------------ */
 
-pub fn model_dir(app: &AppHandle) -> Result<PathBuf, String> {
+fn models_root(app: &AppHandle) -> Result<PathBuf, String> {
     let root = app
         .path()
         .app_data_dir()
         .map_err(|e| format!("Could not locate the app data folder: {e}"))?;
-    Ok(root.join("models").join(MODEL_DIR_NAME))
+    Ok(root.join("models"))
 }
 
-pub fn model_installed(dir: &Path) -> bool {
-    MODEL_FILES.iter().all(|f| {
-        fs::metadata(dir.join(f.name))
-            .map(|m| m.is_file() && m.len() == f.size)
+fn engine_spec(id: &str) -> Option<&'static EngineSpec> {
+    ENGINES.iter().find(|spec| spec.id == id)
+}
+
+fn engine_dir(root: &Path, spec: &EngineSpec) -> PathBuf {
+    root.join(spec.dir_name)
+}
+
+fn engine_installed(root: &Path, spec: &EngineSpec) -> bool {
+    let dir = engine_dir(root, spec);
+    spec.files.iter().all(|file| {
+        fs::metadata(dir.join(file.name))
+            .map(|meta| meta.is_file() && meta.len() == file.size)
             .unwrap_or(false)
     })
 }
 
-fn model_url(name: &str) -> String {
-    format!("{MODEL_BASE_URL}/{name}")
+fn engine_size(spec: &EngineSpec) -> u64 {
+    spec.files.iter().map(|file| file.size).sum()
+}
+
+fn read_selected_id(root: &Path) -> Option<String> {
+    fs::read_to_string(root.join(ACTIVE_ENGINE_FILE))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn write_selected_id(root: &Path, id: &str) -> Result<(), String> {
+    fs::create_dir_all(root).map_err(|e| format!("Could not create the model folder: {e}"))?;
+    fs::write(root.join(ACTIVE_ENGINE_FILE), id)
+        .map_err(|e| format!("Could not save the speech model choice: {e}"))
+}
+
+/// The engine that dictation will use: the saved choice when it is installed,
+/// otherwise the first installed engine, otherwise the default (Kroko).
+fn resolve_engine(app: &AppHandle) -> &'static EngineSpec {
+    let root = match models_root(app) {
+        Ok(root) => root,
+        Err(_) => return &ENGINES[0],
+    };
+    if let Some(id) = read_selected_id(&root) {
+        if let Some(spec) = engine_spec(&id) {
+            if engine_installed(&root, spec) {
+                return spec;
+            }
+        }
+    }
+    ENGINES
+        .iter()
+        .find(|spec| engine_installed(&root, spec))
+        .unwrap_or(&ENGINES[0])
+}
+
+fn session_active() -> bool {
+    let guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .as_ref()
+        .map(|session| session.active.load(Ordering::SeqCst))
+        .unwrap_or(false)
+}
+
+pub fn status(app: &AppHandle) -> VoiceStatus {
+    let root = models_root(app).unwrap_or_default();
+    let selected = resolve_engine(app);
+    let active = session_active();
+    let engines = ENGINES
+        .iter()
+        .map(|spec| VoiceEngineStatus {
+            id: spec.id.to_string(),
+            installed: engine_installed(&root, spec),
+            size_bytes: engine_size(spec),
+            version: spec.version.to_string(),
+        })
+        .collect();
+    VoiceStatus {
+        model_installed: engine_installed(&root, selected),
+        model_dir: engine_dir(&root, selected).to_string_lossy().to_string(),
+        active,
+        supported: true,
+        model_version: selected.version.to_string(),
+        engine: selected.id.to_string(),
+        engines,
+    }
+}
+
+pub fn set_engine(app: &AppHandle, engine: &str) -> Result<VoiceStatus, String> {
+    let spec = engine_spec(engine).ok_or_else(|| "Unknown speech model.".to_string())?;
+    if session_active() {
+        return Err("Finish dictating before switching speech models.".into());
+    }
+    let root = models_root(app)?;
+    if !engine_installed(&root, spec) {
+        return Err("Download this speech model before selecting it.".into());
+    }
+    write_selected_id(&root, spec.id)?;
+    Ok(status(app))
 }
 
 fn emit_state(app: &AppHandle, state: &'static str, message: Option<String>) {
@@ -162,34 +360,22 @@ fn emit_level(app: &AppHandle, level: f32) {
     let _ = app.emit("voice://level", VoiceLevelEvent { level });
 }
 
-pub fn status(app: &AppHandle) -> VoiceStatus {
-    let dir = model_dir(app).unwrap_or_default();
-    let (installed, active) = {
-        let guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
-        let active = guard
-            .as_ref()
-            .map(|s| s.active.load(Ordering::SeqCst))
-            .unwrap_or(false);
-        (model_installed(&dir), active)
-    };
-    VoiceStatus {
-        model_installed: installed,
-        model_dir: dir.to_string_lossy().to_string(),
-        active,
-        supported: true,
-        model_version: MODEL_VERSION,
-    }
-}
-
 /* ------------------------------------------------------------------ */
-/* Downloading the model                                               */
+/* Downloading a model                                                 */
 /* ------------------------------------------------------------------ */
 
-fn download_file(app: &AppHandle, file: &ModelFile, dest: &Path, done_before: u64, grand_total: u64) -> Result<(), String> {
-    let url = model_url(file.name);
+fn download_file(
+    app: &AppHandle,
+    spec: &EngineSpec,
+    file: &ModelFile,
+    dest: &Path,
+    done_before: u64,
+    grand_total: u64,
+) -> Result<(), String> {
+    let url = format!("{}/{}", spec.base_url, file.name);
     let response = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(15))
-        .timeout(Duration::from_secs(300))
+        .timeout(Duration::from_secs(600))
         .user_agent(&format!("Scripto/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .get(&url)
@@ -221,7 +407,7 @@ fn download_file(app: &AppHandle, file: &ModelFile, dest: &Path, done_before: u6
         received += n as u64;
         if last_emit.elapsed() >= Duration::from_millis(120) {
             let percent = ((done_before + received) as f32 / grand_total as f32) * 100.0;
-            if percent - last_percent >= 0.4 || received as u64 >= file.size {
+            if percent - last_percent >= 0.4 || received >= file.size {
                 let _ = app.emit(
                     "voice://download",
                     DownloadProgress {
@@ -262,15 +448,23 @@ fn download_file(app: &AppHandle, file: &ModelFile, dest: &Path, done_before: u6
     Ok(())
 }
 
-pub fn download_blocking(app: &AppHandle) -> Result<(), String> {
-    let dir = model_dir(app)?;
-    if model_installed(&dir) {
+pub fn download_blocking(app: &AppHandle, engine: Option<String>) -> Result<(), String> {
+    let spec = match engine.as_deref() {
+        Some(id) => engine_spec(id).ok_or_else(|| "Unknown speech model.".to_string())?,
+        None => engine_spec(DEFAULT_ENGINE).ok_or_else(|| "Unknown speech model.".to_string())?,
+    };
+    let root = models_root(app)?;
+    let dir = engine_dir(&root, spec);
+    let grand_total: u64 = engine_size(spec);
+
+    if engine_installed(&root, spec) {
+        write_selected_id(&root, spec.id)?;
         let _ = app.emit(
             "voice://download",
             DownloadProgress {
                 file: String::new(),
-                downloaded: MODEL_FILES.iter().map(|f| f.size).sum(),
-                total: MODEL_FILES.iter().map(|f| f.size).sum(),
+                downloaded: grand_total,
+                total: grand_total,
                 percent: 100.0,
                 stage: "done",
             },
@@ -279,12 +473,11 @@ pub fn download_blocking(app: &AppHandle) -> Result<(), String> {
     }
     fs::create_dir_all(&dir).map_err(|e| format!("Could not create the model folder: {e}"))?;
 
-    let grand_total: u64 = MODEL_FILES.iter().map(|f| f.size).sum();
     let mut done = 0u64;
     let _ = app.emit(
         "voice://download",
         DownloadProgress {
-            file: MODEL_FILES[0].name.to_string(),
+            file: spec.files[0].name.to_string(),
             downloaded: 0,
             total: grand_total,
             percent: 0.0,
@@ -292,24 +485,27 @@ pub fn download_blocking(app: &AppHandle) -> Result<(), String> {
         },
     );
 
-    for file in MODEL_FILES {
+    for file in spec.files {
         let dest = dir.join(file.name);
         if fs::metadata(&dest).map(|m| m.len() == file.size).unwrap_or(false) {
             done += file.size;
             continue;
         }
-        download_file(app, file, &dest, done, grand_total)?;
+        download_file(app, spec, file, &dest, done, grand_total)?;
         done += file.size;
     }
 
     let manifest = serde_json::json!({
-        "version": MODEL_VERSION,
-        "files": MODEL_FILES.iter().map(|f| f.name).collect::<Vec<_>>(),
+        "version": spec.version,
+        "engine": spec.id,
+        "files": spec.files.iter().map(|f| f.name).collect::<Vec<_>>(),
     });
     let _ = fs::write(
         dir.join("manifest.json"),
         serde_json::to_string_pretty(&manifest).unwrap_or_default(),
     );
+    // A freshly downloaded engine becomes the one dictation uses.
+    write_selected_id(&root, spec.id)?;
     let _ = app.emit(
         "voice://download",
         DownloadProgress {
@@ -375,8 +571,61 @@ fn build_input_stream(
     }
 }
 
+struct MicCapture {
+    stream: cpal::Stream,
+    rx: mpsc::Receiver<Vec<f32>>,
+    resampler: Option<LinearResampler>,
+}
+
+fn open_microphone() -> Result<MicCapture, String> {
+    let host = cpal::default_host();
+    let device = host
+        .default_input_device()
+        .ok_or_else(|| "No microphone was found. Check that one is connected and allowed in System Settings.".to_string())?;
+    let supported = device
+        .default_input_config()
+        .map_err(|e| format!("Could not read the microphone settings: {e}"))?;
+    let sample_format = supported.sample_format();
+    let stream_config = supported.config();
+    let sample_rate = stream_config.sample_rate;
+    let channels = (stream_config.channels as usize).max(1);
+
+    let (audio_tx, audio_rx) = mpsc::sync_channel::<Vec<f32>>(48);
+    let stream = build_input_stream(&device, &stream_config, sample_format, channels, audio_tx)?;
+    stream
+        .play()
+        .map_err(|e| format!("Could not start listening: {e}"))?;
+
+    let resampler = if sample_rate != TARGET_SAMPLE_RATE {
+        Some(
+            LinearResampler::create(sample_rate as i32, TARGET_SAMPLE_RATE as i32)
+                .ok_or_else(|| "Could not prepare the microphone audio for transcription.".to_string())?,
+        )
+    } else {
+        None
+    };
+
+    Ok(MicCapture {
+        stream,
+        rx: audio_rx,
+        resampler,
+    })
+}
+
+fn push_audio_chunk(
+    resampler: &Option<LinearResampler>,
+    mono: &[f32],
+    pcm_16k: &mut Vec<f32>,
+) {
+    if let Some(resampler) = resampler {
+        pcm_16k.extend(resampler.resample(mono, false));
+    } else {
+        pcm_16k.extend_from_slice(mono);
+    }
+}
+
 /* ------------------------------------------------------------------ */
-/* Recognition                                                         */
+/* Online recognition (Kroko Zipformer)                                */
 /* ------------------------------------------------------------------ */
 
 fn process_chunk(
@@ -416,7 +665,7 @@ fn process_chunk(
     }
 }
 
-fn run_session(
+fn run_online_session(
     app: &AppHandle,
     dir: &Path,
     control_rx: mpsc::Receiver<VoiceCommand>,
@@ -446,32 +695,11 @@ fn run_session(
     })?;
     let stream = recognizer.create_stream();
 
-    let host = cpal::default_host();
-    let device = host
-        .default_input_device()
-        .ok_or_else(|| "No microphone was found. Check that one is connected and allowed in System Settings.".to_string())?;
-    let supported = device
-        .default_input_config()
-        .map_err(|e| format!("Could not read the microphone settings: {e}"))?;
-    let sample_format = supported.sample_format();
-    let stream_config = supported.config();
-    let sample_rate = stream_config.sample_rate;
-    let channels = (stream_config.channels as usize).max(1);
-
-    let (audio_tx, audio_rx) = mpsc::sync_channel::<Vec<f32>>(48);
-    let input_stream = build_input_stream(&device, &stream_config, sample_format, channels, audio_tx)?;
-    input_stream
-        .play()
-        .map_err(|e| format!("Could not start listening: {e}"))?;
-
-    let resampler = if sample_rate != TARGET_SAMPLE_RATE {
-        Some(
-            LinearResampler::create(sample_rate as i32, TARGET_SAMPLE_RATE as i32)
-                .ok_or_else(|| "Could not prepare the microphone audio for transcription.".to_string())?,
-        )
-    } else {
-        None
-    };
+    let MicCapture {
+        stream: input_stream,
+        rx: audio_rx,
+        resampler,
+    } = open_microphone()?;
 
     emit_state(app, "listening", None);
 
@@ -511,11 +739,7 @@ fn run_session(
                     }
                 }
 
-                if let Some(resampler) = &resampler {
-                    pcm_16k.extend(resampler.resample(&mono, false));
-                } else {
-                    pcm_16k.extend_from_slice(&mono);
-                }
+                push_audio_chunk(&resampler, &mono, &mut pcm_16k);
 
                 let mut offset = 0usize;
                 while pcm_16k.len() - offset >= CHUNK_SAMPLES {
@@ -550,11 +774,7 @@ fn run_session(
         // Flush any audio that was still queued when Done was pressed so the
         // last few words are never clipped.
         while let Ok(mono) = audio_rx.try_recv() {
-            if let Some(resampler) = &resampler {
-                pcm_16k.extend(resampler.resample(&mono, false));
-            } else {
-                pcm_16k.extend_from_slice(&mono);
-            }
+            push_audio_chunk(&resampler, &mono, &mut pcm_16k);
         }
         for chunk in pcm_16k.chunks(CHUNK_SAMPLES) {
             process_chunk(
@@ -599,8 +819,264 @@ fn run_session(
     Ok(())
 }
 
-fn worker(app: AppHandle, dir: PathBuf, control_rx: mpsc::Receiver<VoiceCommand>, active: Arc<AtomicBool>) {
-    let result = run_session(&app, &dir, control_rx);
+/* ------------------------------------------------------------------ */
+/* Offline Whisper recognition                                         */
+/* ------------------------------------------------------------------ */
+
+const VAD_WINDOW: usize = 512; // Silero VAD window at 16 kHz (~32 ms)
+const VAD_MIN_SEGMENT_SAMPLES: usize = TARGET_SAMPLE_RATE as usize / 5; // 0.2 s
+
+fn drain_vad_segments(vad: &VoiceActivityDetector, decode_tx: &mpsc::Sender<Vec<f32>>) {
+    while !vad.is_empty() {
+        let samples = match vad.front() {
+            Some(segment) => {
+                let data = segment.samples().to_vec();
+                drop(segment);
+                data
+            }
+            None => break,
+        };
+        vad.pop();
+        if samples.len() >= VAD_MIN_SEGMENT_SAMPLES {
+            let _ = decode_tx.send(samples);
+        }
+    }
+}
+
+/// Feed 16 kHz audio to Silero VAD in its 512-sample windows and forward any
+/// completed speech segments to the Whisper decoder thread.
+fn feed_vad(
+    vad: &VoiceActivityDetector,
+    pending: &mut Vec<f32>,
+    samples: &[f32],
+    decode_tx: &mpsc::Sender<Vec<f32>>,
+) {
+    pending.extend_from_slice(samples);
+    let mut offset = 0usize;
+    while pending.len() - offset >= VAD_WINDOW {
+        vad.accept_waveform(&pending[offset..offset + VAD_WINDOW]);
+        offset += VAD_WINDOW;
+        drain_vad_segments(vad, decode_tx);
+    }
+    if offset > 0 {
+        pending.drain(..offset);
+    }
+}
+
+/// Drop Whisper's non-speech annotations such as `[BLANK_AUDIO]` or `(music)`.
+fn cleanup_whisper_text(raw: &str) -> String {
+    let mut text = raw.trim().to_string();
+    const TAGS: &[&str] = &[
+        "music",
+        "applause",
+        "laughter",
+        "laughs",
+        "silence",
+        "blank_audio",
+        "blank audio",
+        "inaudible",
+        "noise",
+        "coughing",
+        "coughs",
+        "sighs",
+        "groans",
+        "clapping",
+        "cheering",
+        "background noise",
+        "footsteps",
+    ];
+    loop {
+        let mut changed = false;
+        for (open, close) in [('[', ']'), ('(', ')')] {
+            if let Some(start) = text.find(open) {
+                if let Some(rel_end) = text[start + 1..].find(close) {
+                    let end = start + 1 + rel_end;
+                    let inner = text[start + 1..end].trim().to_ascii_lowercase();
+                    let known = TAGS
+                        .iter()
+                        .any(|tag| inner == *tag || inner.starts_with(&format!("{tag} ")) || inner.starts_with(&format!("{tag},")));
+                    if open == '[' || known {
+                        text.replace_range(start..=end, " ");
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let cleaned = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if cleaned.chars().any(|c| c.is_alphanumeric()) {
+        cleaned
+    } else {
+        String::new()
+    }
+}
+
+fn run_whisper_session(
+    app: &AppHandle,
+    spec: &'static EngineSpec,
+    dir: &Path,
+    control_rx: mpsc::Receiver<VoiceCommand>,
+) -> Result<(), String> {
+    emit_state(app, "loading", None);
+
+    let path = |index: usize| dir.join(spec.files[index].name).to_string_lossy().to_string();
+    let threads = thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 4) as i32)
+        .unwrap_or(2);
+    let mut config = OfflineRecognizerConfig::default();
+    config.model_config.whisper.encoder = Some(path(0));
+    config.model_config.whisper.decoder = Some(path(1));
+    config.model_config.whisper.language = Some("en".into());
+    config.model_config.whisper.task = Some("transcribe".into());
+    config.model_config.tokens = Some(path(2));
+    config.model_config.provider = Some("cpu".into());
+    config.model_config.num_threads = threads;
+    config.model_config.debug = false;
+
+    let recognizer = OfflineRecognizer::create(&config).ok_or_else(|| {
+        "The speech model could not be loaded. Try downloading it again in Settings.".to_string()
+    })?;
+
+    // Silero VAD handles segmentation so Whisper gets whole spoken phrases
+    // even in a noisy room, and pauses of ~0.7 s close a phrase.
+    let mut vad_config = VadModelConfig::default();
+    vad_config.silero_vad.model = Some(path(3));
+    vad_config.silero_vad.threshold = 0.5;
+    vad_config.silero_vad.min_silence_duration = 0.7;
+    vad_config.silero_vad.min_speech_duration = 0.2;
+    vad_config.silero_vad.window_size = VAD_WINDOW as i32;
+    vad_config.silero_vad.max_speech_duration = 24.0;
+    vad_config.sample_rate = TARGET_SAMPLE_RATE as i32;
+    vad_config.num_threads = 1;
+    vad_config.provider = Some("cpu".into());
+    vad_config.debug = false;
+    let vad = VoiceActivityDetector::create(&vad_config, 30.0).ok_or_else(|| {
+        "The voice activity model could not be loaded. Try downloading the speech model again."
+            .to_string()
+    })?;
+
+    let MicCapture {
+        stream: input_stream,
+        rx: audio_rx,
+        resampler,
+    } = open_microphone()?;
+
+    // Decoding runs on its own thread so capture (and the level meter) keep
+    // running while Whisper works through the previous phrase.
+    let (decode_tx, decode_rx) = mpsc::channel::<Vec<f32>>();
+    let decoder_app = app.clone();
+    let decoder_join = thread::Builder::new()
+        .name("scripto-whisper".into())
+        .spawn(move || {
+            while let Ok(samples) = decode_rx.recv() {
+                let stream = recognizer.create_stream();
+                stream.accept_waveform(TARGET_SAMPLE_RATE as i32, &samples);
+                recognizer.decode(&stream);
+                let text = stream
+                    .get_result()
+                    .map(|r| cleanup_whisper_text(&r.text))
+                    .unwrap_or_default();
+                if !text.is_empty() {
+                    emit_final(&decoder_app, &text);
+                }
+            }
+        })
+        .map_err(|e| format!("Could not start the speech recognizer: {e}"))?;
+
+    emit_state(app, "listening", None);
+
+    let mut pcm_16k: Vec<f32> = Vec::with_capacity(VAD_WINDOW * 4);
+    let finalize_on_stop: bool;
+    let mut last_level_emit = Instant::now() - Duration::from_secs(1);
+
+    loop {
+        match control_rx.try_recv() {
+            Ok(VoiceCommand::Cancel) => {
+                finalize_on_stop = false;
+                break;
+            }
+            Ok(VoiceCommand::Finish) => {
+                finalize_on_stop = true;
+                break;
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                finalize_on_stop = false;
+                break;
+            }
+        }
+
+        match audio_rx.recv_timeout(Duration::from_millis(30)) {
+            Ok(mono) => {
+                if !mono.is_empty() {
+                    let rms = (mono.iter().map(|s| s * s).sum::<f32>() / mono.len() as f32).sqrt();
+                    let level = (rms * 9.0).clamp(0.0, 1.0);
+                    if last_level_emit.elapsed() >= Duration::from_millis(70) {
+                        emit_level(app, level);
+                        last_level_emit = Instant::now();
+                    }
+                }
+
+                let mut converted = Vec::new();
+                push_audio_chunk(&resampler, &mono, &mut converted);
+                feed_vad(&vad, &mut pcm_16k, &converted, &decode_tx);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                finalize_on_stop = true;
+                break;
+            }
+        }
+    }
+
+    drop(input_stream);
+    emit_level(app, 0.0);
+
+    if finalize_on_stop {
+        while let Ok(mono) = audio_rx.try_recv() {
+            let mut converted = Vec::new();
+            push_audio_chunk(&resampler, &mono, &mut converted);
+            feed_vad(&vad, &mut pcm_16k, &converted, &decode_tx);
+        }
+        if !pcm_16k.is_empty() {
+            pcm_16k.resize(VAD_WINDOW, 0.0);
+            vad.accept_waveform(&pcm_16k);
+        }
+        vad.flush();
+        drain_vad_segments(&vad, &decode_tx);
+    }
+    drop(decode_tx);
+    if decoder_join.join().is_err() {
+        return Err("The speech recognizer stopped unexpectedly.".into());
+    }
+    emit_partial(app, "");
+    Ok(())
+}
+
+fn run_session(
+    app: &AppHandle,
+    spec: &'static EngineSpec,
+    dir: &Path,
+    control_rx: mpsc::Receiver<VoiceCommand>,
+) -> Result<(), String> {
+    match spec.kind {
+        EngineKind::OnlineZipformer => run_online_session(app, dir, control_rx),
+        EngineKind::OfflineWhisper => run_whisper_session(app, spec, dir, control_rx),
+    }
+}
+
+fn worker(
+    app: AppHandle,
+    spec: &'static EngineSpec,
+    dir: PathBuf,
+    control_rx: mpsc::Receiver<VoiceCommand>,
+    active: Arc<AtomicBool>,
+) {
+    let result = run_session(&app, spec, &dir, control_rx);
     match result {
         Ok(()) => emit_state(&app, "stopped", None),
         Err(message) => {
@@ -617,10 +1093,12 @@ fn worker(app: AppHandle, dir: PathBuf, control_rx: mpsc::Receiver<VoiceCommand>
 /* ------------------------------------------------------------------ */
 
 pub fn start(app: &AppHandle) -> Result<(), String> {
-    let dir = model_dir(app)?;
-    if !model_installed(&dir) {
+    let spec = resolve_engine(app);
+    let root = models_root(app)?;
+    if !engine_installed(&root, spec) {
         return Err("The speech model is not installed yet.".into());
     }
+    let dir = engine_dir(&root, spec);
 
     let mut guard = SESSION.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(existing) = guard.as_ref() {
@@ -638,10 +1116,9 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     let active = Arc::new(AtomicBool::new(true));
     let worker_active = active.clone();
     let worker_app = app.clone();
-    let worker_dir = dir.clone();
     let join = thread::Builder::new()
         .name("scripto-voice".into())
-        .spawn(move || worker(worker_app, worker_dir, control_rx, worker_active))
+        .spawn(move || worker(worker_app, spec, dir, control_rx, worker_active))
         .map_err(|e| format!("Could not start voice dictation: {e}"))?;
 
     *guard = Some(VoiceSession {
@@ -673,5 +1150,18 @@ pub fn shutdown() {
         if let Some(join) = session.join {
             let _ = join.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_whisper_text_drops_non_speech_tags() {
+        assert_eq!(cleanup_whisper_text(" [BLANK_AUDIO] "), "");
+        assert_eq!(cleanup_whisper_text("(music) Hello there. [applause]"), "Hello there.");
+        assert_eq!(cleanup_whisper_text("Mara says softly, \"You came.\""), "Mara says softly, \"You came.\"");
+        assert_eq!(cleanup_whisper_text(" ... "), "");
     }
 }

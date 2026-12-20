@@ -15,12 +15,16 @@ import {
   X,
 } from 'lucide-react';
 import type { AppSettings, VoiceStatus } from '../types';
-import { DEFAULT_AI_BASE_URL, DEFAULT_AI_MODEL } from '../types';
+import { DEFAULT_AI_BASE_URL, DEFAULT_AI_MODEL, ELEMENT_META } from '../types';
+import { classifyDictation, type VoiceBlock } from '../lib/dictation';
+import { parseAiClassification } from '../lib/aiFormat';
 import {
+  aiPreview,
   aiTest,
   downloadVoiceModel,
   getVoiceStatus,
   isTauri,
+  setVoiceEngine,
 } from '../lib/backend';
 import type { AppUpdater } from '../lib/useUpdater';
 import { Modal } from './Modal';
@@ -42,6 +46,53 @@ type TestState =
   | { status: 'testing' }
   | { status: 'ok'; message: string }
   | { status: 'error'; message: string };
+
+const SAMPLE_PREVIEW_TEXT =
+  'We open on an exterior shot of a school at night. Two kids are running across the yard, and one of the characters called Sam says to the other, wait up.';
+
+interface VoiceEngineChoice {
+  id: string;
+  name: string;
+  tag: string;
+  tone: 'fast' | 'balanced' | 'accurate';
+  detail: string;
+  sizeMb: number;
+}
+
+const VOICE_ENGINES: VoiceEngineChoice[] = [
+  {
+    id: 'kroko-en',
+    name: 'Kroko Zipformer',
+    tag: 'Fast · streaming',
+    tone: 'fast',
+    detail: 'Community English model. Shows live words while you speak and lands each line after a short pause.',
+    sizeMb: 71,
+  },
+  {
+    id: 'whisper-base-en',
+    name: 'Whisper Base English',
+    tag: 'Balanced',
+    tone: 'balanced',
+    detail: 'OpenAI Whisper int8. Usually better with names and fast or messy speech; formats each phrase after you pause.',
+    sizeMb: 161,
+  },
+  {
+    id: 'whisper-small-en',
+    name: 'Whisper Small English',
+    tag: 'Most accurate',
+    tone: 'accurate',
+    detail: 'OpenAI Whisper Small int8. The best accuracy of the three, with a little more wait after each pause.',
+    sizeMb: 376,
+  },
+];
+
+interface TryPreviewState {
+  source: 'ai' | 'local';
+  blocks: VoiceBlock[];
+  pendingCue: boolean;
+  model?: string;
+  note?: string;
+}
 
 interface DownloadState {
   active: boolean;
@@ -81,8 +132,13 @@ export function SettingsModal({
   const [status, setStatus] = useState<VoiceStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(false);
   const [download, setDownload] = useState<DownloadState>({ active: false, percent: 0, file: '', error: null });
+  const [downloadEngine, setDownloadEngine] = useState<string | null>(null);
   const [showKey, setShowKey] = useState(false);
   const [test, setTest] = useState<TestState>({ status: 'idle' });
+  const [tryText, setTryText] = useState(SAMPLE_PREVIEW_TEXT);
+  const [tryBusy, setTryBusy] = useState<'ai' | 'local' | null>(null);
+  const [tryPreview, setTryPreview] = useState<TryPreviewState | null>(null);
+  const [tryError, setTryError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [nav, setNav] = useState<SettingsSection>(section);
 
@@ -108,7 +164,11 @@ export function SettingsModal({
     setForm(settings);
     setNav(section);
     setTest({ status: 'idle' });
+    setTryBusy(null);
+    setTryPreview(null);
+    setTryError(null);
     setDownload({ active: false, percent: 0, file: '', error: null });
+    setDownloadEngine(null);
     void refreshStatus();
     const timer = window.setTimeout(() => {
       const target = section === 'ai' ? aiRef.current : section === 'updates' ? updatesRef.current : voiceRef.current;
@@ -147,21 +207,37 @@ export function SettingsModal({
     ref.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   };
 
-  const handleDownload = async () => {
+  const handleDownload = async (engineId: string) => {
+    const choice = VOICE_ENGINES.find((engine) => engine.id === engineId);
     if (!tauri) {
       setDownload((prev) => ({ ...prev, error: 'Voice dictation is available in the installed Scripto app.' }));
       return;
     }
-    setDownload({ active: true, percent: 0, file: 'encoder.onnx', error: null });
+    setDownloadEngine(engineId);
+    setDownload({ active: true, percent: 0, file: '', error: null });
     try {
-      await downloadVoiceModel();
+      await downloadVoiceModel(engineId);
       await refreshStatus();
+      setDownloadEngine(null);
       setDownload({ active: false, percent: 100, file: '', error: null });
-      onNotify('Speech model installed. Voice dictation is ready.');
+      onNotify(`${choice?.name ?? 'Speech model'} installed and selected for dictation.`);
     } catch (error) {
       const message = errorText(error);
+      setDownloadEngine(null);
       setDownload({ active: false, percent: 0, file: '', error: message });
       onNotify(`Couldn't download the speech model. ${message}`, 'error');
+    }
+  };
+
+  const handleSelectEngine = async (engineId: string) => {
+    const choice = VOICE_ENGINES.find((engine) => engine.id === engineId);
+    if (!tauri) return;
+    try {
+      await setVoiceEngine(engineId);
+      await refreshStatus();
+      onNotify(`${choice?.name ?? 'Speech model'} is now used for dictation.`);
+    } catch (error) {
+      onNotify(errorText(error), 'error');
     }
   };
 
@@ -177,6 +253,65 @@ export function SettingsModal({
       setTest({ status: 'ok', message: `Connected — ${reply.trim().slice(0, 40) || 'ready'}` });
     } catch (error) {
       setTest({ status: 'error', message: errorText(error) });
+    }
+  };
+
+  const handleTryLocal = () => {
+    const text = tryText.trim();
+    if (!text) {
+      setTryError('Type or paste what you would say first.');
+      return;
+    }
+    const local = classifyDictation(text, { pendingCue: false });
+    setTryError(null);
+    setTryPreview({ source: 'local', blocks: local.blocks, pendingCue: local.pendingCue });
+  };
+
+  const handleTryAi = async () => {
+    const text = tryText.trim();
+    if (!text) {
+      setTryError('Type or paste what you would say first.');
+      return;
+    }
+    if (!form.voiceAi.apiKey.trim()) {
+      setTryError('Paste your OpenCode Go API key above first.');
+      return;
+    }
+    setTryBusy('ai');
+    setTryError(null);
+    setTryPreview(null);
+    const normalized = normalizeForm(form);
+    try {
+      const reply = await aiPreview(
+        normalized.voiceAi,
+        normalized.sessionId || settings.sessionId,
+        text,
+        { pendingCue: false, recentBlocks: [] },
+      );
+      const parsed = parseAiClassification(reply.content, { pendingCue: false });
+      if (!parsed) {
+        const local = classifyDictation(text, { pendingCue: false });
+        setTryError('The AI replied, but not with usable screenplay blocks. The on-device result is shown instead.');
+        setTryPreview({ source: 'local', blocks: local.blocks, pendingCue: local.pendingCue });
+        return;
+      }
+      setTryPreview({
+        source: 'ai',
+        blocks: parsed.blocks,
+        pendingCue: parsed.pendingCue,
+        model: reply.model,
+      });
+    } catch (error) {
+      const local = classifyDictation(text, { pendingCue: false });
+      setTryError(errorText(error));
+      setTryPreview({
+        source: 'local',
+        blocks: local.blocks,
+        pendingCue: local.pendingCue,
+        note: 'AI unavailable — on-device result',
+      });
+    } finally {
+      setTryBusy(null);
     }
   };
 
@@ -261,36 +396,104 @@ export function SettingsModal({
             </div>
 
             <div className="settings-card">
-              <div className="settings-card-row">
-                <div className="settings-card-copy">
-                  <strong>Speech-to-text model</strong>
-                  <p>
-                    Kroko ASR Community (English), streaming Zipformer · about 71 MB, one-time download. The model runs
-                    entirely on this device; your microphone audio never leaves it.
-                  </p>
-                </div>
-                {!modelReady && (
-                  <button
-                    type="button"
-                    className="btn btn-primary settings-action"
-                    onClick={handleDownload}
-                    disabled={download.active || statusLoading}
-                  >
-                    {download.active ? (
-                      <>
-                        <LoaderCircle size={16} className="spin" /> Downloading…
-                      </>
-                    ) : (
-                      <>
-                        <Download size={16} /> Download model
-                      </>
-                    )}
-                  </button>
-                )}
+              <div className="settings-card-copy settings-engine-intro">
+                <strong>Speech-to-text engine</strong>
+                <p>
+                  Choose how your voice is transcribed. Each model downloads once and runs entirely on this device;
+                  your microphone audio never leaves it.
+                </p>
+              </div>
+
+              <div className="settings-engines" role="radiogroup" aria-label="Speech-to-text engine">
+                {VOICE_ENGINES.map((engine) => {
+                  const info = status?.engines.find((item) => item.id === engine.id);
+                  const installed = info?.installed ?? false;
+                  const selected = status?.engine === engine.id;
+                  const busy = download.active && downloadEngine === engine.id;
+                  const sizeMb = info ? Math.round(info.sizeBytes / 1_000_000) : engine.sizeMb;
+                  return (
+                    <div
+                      key={engine.id}
+                      className={`settings-engine ${selected ? 'is-selected' : ''} ${installed ? 'is-installed' : ''}`}
+                      data-testid={`voice-engine-${engine.id}`}
+                    >
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        className="settings-engine-pick"
+                        disabled={!tauri || !installed || selected || Boolean(status?.active) || download.active}
+                        onClick={() => void handleSelectEngine(engine.id)}
+                        title={
+                          !tauri
+                            ? 'Available in the installed app'
+                            : !installed
+                              ? 'Download this model first'
+                              : selected
+                                ? 'Currently used for dictation'
+                                : 'Use this model for dictation'
+                        }
+                      >
+                        <span className="settings-engine-radio" aria-hidden="true">
+                          {selected && <Check size={13} strokeWidth={3} />}
+                        </span>
+                        <span className="settings-engine-copy">
+                          <strong>
+                            {engine.name}
+                            <span className={`settings-engine-tag is-${engine.tone}`}>{engine.tag}</span>
+                          </strong>
+                          <span className="settings-engine-detail">{engine.detail}</span>
+                          <span className="settings-engine-meta">
+                            About {sizeMb} MB one-time download{installed ? ' · Installed' : ''}
+                          </span>
+                        </span>
+                      </button>
+
+                      {!installed ? (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm settings-engine-download"
+                          data-testid={`voice-engine-download-${engine.id}`}
+                          onClick={() => void handleDownload(engine.id)}
+                          disabled={!tauri || download.active || statusLoading}
+                        >
+                          {busy ? (
+                            <>
+                              <LoaderCircle size={15} className="spin" /> Downloading…
+                            </>
+                          ) : (
+                            <>
+                              <Download size={15} /> Download
+                            </>
+                          )}
+                        </button>
+                      ) : selected ? (
+                        <span className="settings-engine-active" data-testid={`voice-engine-active-${engine.id}`}>
+                          <Check size={14} strokeWidth={2.8} /> Active
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm settings-engine-download"
+                          onClick={() => void handleSelectEngine(engine.id)}
+                          disabled={!tauri || Boolean(status?.active) || download.active}
+                        >
+                          Use
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
               {download.active && (
-                <div className="settings-progress" role="progressbar" aria-valuenow={Math.round(download.percent)} aria-valuemin={0} aria-valuemax={100}>
+                <div
+                  className="settings-progress"
+                  role="progressbar"
+                  aria-valuenow={Math.round(download.percent)}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
                   <div className="settings-progress-track">
                     <span style={{ width: `${download.percent}%` }} />
                   </div>
@@ -304,16 +507,19 @@ export function SettingsModal({
                 </p>
               )}
 
-              {modelReady && (
+              {modelReady && status && (
                 <div className="settings-model-facts">
                   <span>
-                    <Check size={14} /> Installed and ready
+                    <Check size={14} /> Ready to dictate
                   </span>
                   <span>Runs offline</span>
-                  <span>Version {status?.modelVersion ?? 'voice-model-v1'}</span>
+                  <span>Model {status.modelVersion}</span>
                 </div>
               )}
-              {statusLoading && !status && <p className="settings-muted">Checking speech model…</p>}
+              {statusLoading && !status && <p className="settings-muted">Checking speech models…</p>}
+              {status?.active && (
+                <p className="settings-muted">Finish the current dictation before switching engines.</p>
+              )}
               {!tauri && (
                 <p className="settings-muted">
                   Voice dictation runs in the installed Scripto app. This browser preview shows the settings screen only.
@@ -475,6 +681,96 @@ export function SettingsModal({
                     <code>x-opencode-session</code> header, which Scripto sends as a random per-install ID.
                   </span>
                 </p>
+              </div>
+
+              <div className="settings-try" data-testid="ai-try">
+                <div className="settings-try-head">
+                  <strong>Try it with text first</strong>
+                  <span>
+                    Type what you would say (or paste a transcript) and preview how the AI formats it before you
+                    dictate. Nothing leaves this panel except the text you type.
+                  </span>
+                </div>
+                <label className="sr-only" htmlFor="settings-try-text">
+                  Text to preview
+                </label>
+                <textarea
+                  id="settings-try-text"
+                  className="text-input settings-try-input"
+                  data-testid="ai-try-input"
+                  rows={3}
+                  value={tryText}
+                  onChange={(e) => {
+                    setTryText(e.target.value);
+                    setTryError(null);
+                  }}
+                  placeholder="e.g. Interior coffee shop night, rain drums on the awning. Mara says softly, you came."
+                  spellCheck
+                />
+                <div className="settings-try-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    data-testid="ai-try-run"
+                    onClick={() => void handleTryAi()}
+                    disabled={!tauri || tryBusy !== null || !tryText.trim() || !form.voiceAi.apiKey.trim()}
+                    title={
+                      !tauri
+                        ? 'Available in the installed app'
+                        : !form.voiceAi.apiKey.trim()
+                          ? 'Paste your OpenCode Go API key first'
+                          : undefined
+                    }
+                  >
+                    {tryBusy === 'ai' ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}
+                    {tryBusy === 'ai' ? 'Formatting…' : 'Format with AI'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    data-testid="ai-try-local"
+                    onClick={handleTryLocal}
+                    disabled={tryBusy !== null || !tryText.trim()}
+                    title="Preview the offline rules that run when AI is off or unavailable"
+                  >
+                    {tryBusy === 'local' ? <LoaderCircle size={15} className="spin" /> : <Cpu size={15} />}
+                    On-device result
+                  </button>
+                  {!tauri && <span className="settings-test-hint">Try AI in the installed app.</span>}
+                  {tauri && !form.voiceAi.apiKey.trim() && (
+                    <span className="settings-test-hint">Add your API key above to try the AI.</span>
+                  )}
+                </div>
+
+                {tryError && (
+                  <p className="settings-try-error" role="alert">
+                    <CircleAlert size={14} /> {tryError}
+                  </p>
+                )}
+
+                {tryPreview && (
+                  <div className="settings-try-result" data-testid="ai-try-result" data-source={tryPreview.source}>
+                    <div className="settings-try-result-head">
+                      <span className={`settings-try-badge is-${tryPreview.source}`}>
+                        {tryPreview.source === 'ai' ? <Sparkles size={12} /> : <Cpu size={12} />}
+                        {tryPreview.source === 'ai'
+                          ? `AI result${tryPreview.model ? ` · ${tryPreview.model}` : ''}`
+                          : tryPreview.note || 'On-device result'}
+                      </span>
+                      {tryPreview.pendingCue && (
+                        <span className="settings-try-pending">Next line is treated as dialogue for this cue</span>
+                      )}
+                    </div>
+                    <ol className="settings-try-blocks">
+                      {tryPreview.blocks.map((block, index) => (
+                        <li key={`${block.type}-${index}`} className={`settings-try-block is-${block.type}`}>
+                          <span className="settings-try-type">{ELEMENT_META[block.type].label}</span>
+                          <span className="settings-try-text">{block.text}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
               </div>
             </div>
           </section>

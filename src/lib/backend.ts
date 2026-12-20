@@ -216,12 +216,19 @@ export async function getVoiceStatus(): Promise<VoiceStatus> {
     active: false,
     supported: false,
     modelVersion: 'voice-model-v1',
+    engine: 'kroko-en',
+    engines: [],
   };
 }
 
-export async function downloadVoiceModel(): Promise<void> {
+export async function downloadVoiceModel(engine: string): Promise<void> {
   if (!isTauri()) throw new Error('Voice dictation is available in the installed Scripto app.');
-  await invoke('download_voice_model');
+  await invoke('download_voice_model', { engine });
+}
+
+export async function setVoiceEngine(engine: string): Promise<VoiceStatus> {
+  if (!isTauri()) throw new Error('Voice dictation is available in the installed Scripto app.');
+  return invoke<VoiceStatus>('set_voice_engine', { engine });
 }
 
 export async function startVoice(): Promise<void> {
@@ -252,5 +259,20 @@ export async function aiTest(settings: VoiceAiSettings, sessionId: string): Prom
   return invoke<string>('ai_test', {
     settings,
     sessionId: sessionId || null,
+  });
+}
+
+export async function aiPreview(
+  settings: VoiceAiSettings,
+  sessionId: string,
+  transcript: string,
+  context: VoiceAiContextPayload,
+): Promise<{ content: string; model: string }> {
+  if (!isTauri()) throw new Error('AI testing is only available in the installed Scripto app.');
+  return invoke<{ content: string; model: string }>('ai_preview', {
+    settings,
+    sessionId: sessionId || null,
+    transcript,
+    context,
   });
 }
