@@ -1,7 +1,7 @@
 {
   "name": "scripto",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.5.0-1",
   "type": "module",
   "description": "A lightweight, beautiful screenwriting studio for desktop, Android and the web.",
   "scripts": {
@@ -20,6 +20,7 @@
     "android:build:release": "tauri android build --apk --target aarch64",
     "qa:ui": "node scripts/qa.mjs",
     "qa:flows": "node scripts/qa-extra.mjs",
+    "qa:writing": "node scripts/qa-writing.mjs",
     "qa:cloud": "node scripts/qa-cloud.mjs"
   },
   "dependencies": {

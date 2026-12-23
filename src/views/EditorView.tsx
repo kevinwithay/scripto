@@ -110,7 +110,7 @@ export function EditorView({
   const activeIdRef = useRef<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
   const nonceRef = useRef(0);
-  const [scrollRequest, setScrollRequest] = useState<{ id: string; nonce: number } | null>(null);
+  const [scrollRequest, setScrollRequest] = useState<{ id: string; nonce: number; instant?: boolean } | null>(null);
   const scrollNonceRef = useRef(0);
 
   const [titleOpen, setTitleOpen] = useState(false);
@@ -134,6 +134,32 @@ export function EditorView({
     nonceRef.current += 1;
     setFocusRequest({ id, caret, nonce: nonceRef.current });
   }, []);
+
+  // The Write view unmounts behind the other tabs. Remember the caret on the
+  // way out and return to it, instead of replaying an old focus request.
+  const leftAtRef = useRef<{ id: string; caret: number } | null>(null);
+  const switchTab = (next: ProjectTab) => {
+    if (next === tab) return;
+    if (tab === 'write') {
+      const el = document.querySelector<HTMLTextAreaElement>('.script-block.is-active .script-input');
+      leftAtRef.current = el && activeIdRef.current ? { id: activeIdRef.current, caret: el.selectionStart } : null;
+    }
+    if (next === 'write') {
+      const id = activeIdRef.current;
+      setFocusRequest(null);
+      setScrollRequest(null);
+      if (id && window.matchMedia('(pointer: coarse)').matches) {
+        // Do not raise the on-screen keyboard just for changing tabs.
+        scrollNonceRef.current += 1;
+        setScrollRequest({ id, nonce: scrollNonceRef.current, instant: true });
+      } else if (id) {
+        nonceRef.current += 1;
+        const caret = leftAtRef.current?.id === id ? leftAtRef.current.caret : 'end';
+        setFocusRequest({ id, caret, nonce: nonceRef.current, instant: true });
+      }
+    }
+    setTab(next);
+  };
 
   const patchProject = useCallback(
     (patch: Partial<Project>) => {
@@ -757,7 +783,7 @@ export function EditorView({
               role="tab"
               aria-selected={tab === id}
               className={`view-tab ${tab === id ? 'is-active' : ''}`}
-              onClick={() => setTab(id)}
+              onClick={() => switchTab(id)}
             >
               <Icon size={16} />
               {label}
@@ -894,7 +920,7 @@ export function EditorView({
             role="tab"
             aria-selected={tab === id}
             className={`mobile-tab ${tab === id ? 'is-active' : ''}`}
-            onClick={() => setTab(id)}
+            onClick={() => switchTab(id)}
           >
             <Icon size={20} />
             <span>{label}</span>

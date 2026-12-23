@@ -38,6 +38,8 @@ export interface PdfResult {
   scriptPages: number;
   words: number;
   path: string;
+  /** Characters no font on this device could draw. */
+  missing: string;
 }
 
 export function isTauri(): boolean {

@@ -1,0 +1,13 @@
+[
+  { "name": "latin", "text": "one two three four", "max": 10, "lines": ["one two", "three four"] },
+  { "name": "long latin word", "text": "abcdefghijkl x", "max": 5, "lines": ["abcde", "fghij", "kl x"] },
+  { "name": "chinese breaks between characters", "text": "他走进房间然后坐下", "max": 7, "lines": ["他走进房", "间然后坐", "下"] },
+  { "name": "no line starts with closing punctuation", "text": "他走进房，坐下。", "max": 7, "lines": ["他走进", "房，坐", "下。"] },
+  { "name": "no line ends with an opening bracket", "text": "他走进「房间」", "max": 7, "lines": ["他走进", "「房间」"] },
+  { "name": "mixed chinese and latin", "text": "陈伟says你好 now", "max": 10, "lines": ["陈伟says你", "好 now"] },
+  { "name": "ascii quotes stay attached", "text": "他说“你好”吗", "max": 9, "lines": ["他说\"你", "好\"吗"] },
+  { "name": "korean breaks at spaces", "text": "안녕하세요 여러분", "max": 10, "lines": ["안녕하세요", "여러분"] },
+  { "name": "combining marks take no width", "text": "вода\u0301 e\u0301te\u0301", "max": 8, "lines": ["вода\u0301 été"] },
+  { "name": "ideographic space collapses", "text": "你好　世界", "max": 60, "lines": ["你好 世界"] },
+  { "name": "emoji and variation selectors", "text": "ok 😀 ♥\ufe0f", "max": 60, "lines": ["ok ? ♥"] }
+]

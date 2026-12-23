@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Block } from '../types';
 import { exportFountain, parseFountain } from './fountain';
 import { createSampleProject } from '../data/sample';
 import { createProject, parseHeading, analyzeScript, normalizeProject } from './screenplay';
@@ -142,6 +143,52 @@ I am forced.
     expect(parsed.blocks[0].text).toContain('MARA');
     const headings = parsed.blocks.filter((b) => b.type === 'scene_heading');
     expect(headings.map((h) => h.text)).toEqual(['INT. REAL - DAY']);
+  });
+});
+
+describe('fountain fidelity', () => {
+  const roundTrip = (rows: [Block['type'], string][], synopses: Record<string, string> = {}) => {
+    const project = createProject({ title: 'Round trip', template: 'blank' });
+    project.blocks = rows.map(([type, text], i) => ({ id: String(i), type, text }));
+    for (const [id, synopsis] of Object.entries(synopses)) project.sceneMeta[id] = { synopsis };
+    const fountain = exportFountain(project);
+    const parsed = parseFountain(fountain);
+    return { fountain, parsed, rows: parsed.blocks.map((b) => [b.type, b.text]) };
+  };
+
+  it('keeps scene synopses, including several lines', () => {
+    const { fountain, parsed } = roundTrip(
+      [['scene_heading', 'INT. A - DAY'], ['action', 'One.'], ['scene_heading', 'INT. B - DAY'], ['action', 'Two.']],
+      { 0: 'They meet.\nIt goes badly.', 2: 'They part.' },
+    );
+    expect(fountain).toContain('INT. A - DAY\n= They meet.\n= It goes badly.\n');
+    const headings = parsed.blocks.filter((b) => b.type === 'scene_heading');
+    expect(headings.map((h) => parsed.sceneMeta[h.id].synopsis)).toEqual(['They meet.\nIt goes badly.', 'They part.']);
+    expect(parsed.blocks).toHaveLength(4);
+  });
+
+  it('keeps headings and cues Fountain would not recognise by itself', () => {
+    const rows: [Block['type'], string][] = [
+      ['scene_heading', 'THE OLD HOUSE'],
+      ['character', 'DR.'],
+      ['dialogue', 'Hello.'],
+      ['character', '陈伟'],
+      ['dialogue', 'First.\n\nSecond.'],
+      ['character', 'MARA'],
+      ['action', 'Silence.'],
+    ];
+    expect(roundTrip(rows).rows).toEqual(rows);
+  });
+
+  it('keeps action that looks like Fountain markup', () => {
+    const rows: [Block['type'], string][] = [['scene_heading', 'INT. A - DAY'], ['action', '= not a synopsis'], ['action', 'Plain.\nCUT TO:\n# 9']];
+    expect(roundTrip(rows).rows).toEqual(rows);
+  });
+
+  it('drops page breaks but never drops a synopsis that has no scene', () => {
+    const { blocks, sceneMeta } = parseFountain('= A loose note\n\n===\n\nINT. A - DAY\n\nHi.');
+    expect(blocks.map((b) => b.text)).toEqual(['= A loose note', 'INT. A - DAY', 'Hi.']);
+    expect(sceneMeta).toEqual({});
   });
 });
 

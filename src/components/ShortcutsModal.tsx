@@ -29,6 +29,12 @@ export function ShortcutsModal({ open, onClose, modKey, theme, onToggleTheme, on
           <dl>
             <div>
               <dt>
+                <kbd>↑</kbd> <kbd>↓</kbd>
+              </dt>
+              <dd>Move through the page, from one block into the next.</dd>
+            </div>
+            <div>
+              <dt>
                 <kbd>Enter</kbd>
               </dt>
               <dd>
@@ -48,7 +54,10 @@ export function ShortcutsModal({ open, onClose, modKey, theme, onToggleTheme, on
                 <kbd>Tab</kbd> / <kbd>Shift</kbd>
                 <kbd>Tab</kbd>
               </dt>
-              <dd>Cycle the current block forward or backward through all eight formats.</dd>
+              <dd>
+                Cycle the current block forward or backward through all eight formats. While names or locations are
+                suggested, Tab fills in the highlighted one and Esc hides them.
+              </dd>
             </div>
             <div>
               <dt>

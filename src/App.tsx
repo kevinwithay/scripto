@@ -545,7 +545,7 @@ export default function App() {
         };
         draft.logline = (tp.logline || '').replace(/\s+/g, ' ').trim();
         draft.blocks = parsed.blocks;
-        draft.sceneMeta = {};
+        draft.sceneMeta = parsed.sceneMeta;
         imported = draft;
       }
 

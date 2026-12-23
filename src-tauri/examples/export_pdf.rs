@@ -30,7 +30,7 @@ fn main() -> ExitCode {
         }
     };
     match pdf::render_pdf(&project, include_title) {
-        Ok(bytes) => {
+        Ok(pdf::RenderedPdf { bytes, missing }) => {
             let (pages, script_pages, words) = pdf::count_pages(&project, include_title).unwrap_or((0, 0, 0));
             if let Err(e) = fs::write(&args[1], &bytes) {
                 eprintln!("could not write {}: {e}", args[1]);
@@ -44,6 +44,9 @@ fn main() -> ExitCode {
                 script_pages,
                 words
             );
+            if !missing.is_empty() {
+                eprintln!("no font on this device for: {missing}");
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {

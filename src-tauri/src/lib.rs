@@ -297,14 +297,15 @@ fn export_pdf(
     project: pdf::Project,
     include_title_page: bool,
 ) -> Result<pdf::PdfSummary, String> {
-    let bytes = pdf::render_pdf(&project, include_title_page)?;
+    let rendered = pdf::render_pdf(&project, include_title_page)?;
     let (pages, script_pages, words) = pdf::count_pages(&project, include_title_page)?;
-    write_any_file(&app, &path, &bytes).map_err(|e| format!("Could not save PDF: {e}"))?;
+    write_any_file(&app, &path, &rendered.bytes).map_err(|e| format!("Could not save PDF: {e}"))?;
     Ok(pdf::PdfSummary {
         pages,
         script_pages,
         words,
         path,
+        missing: rendered.missing,
     })
 }
 

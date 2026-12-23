@@ -94,7 +94,12 @@ export function PreviewModal({
       const result = await exportPdf(path, project, includeTitle);
       const name = displayName(result.path, suggested);
       setSaved({ label: `PDF saved · ${result.pages} page${result.pages === 1 ? '' : 's'}`, name });
-      onToast(`PDF saved: ${name}`);
+      if (result.missing) {
+        const shown = Array.from(result.missing).slice(0, 8).join(' ');
+        onToast(`PDF saved, but no font on this device has: ${shown}. They print as “?”.`, 'error');
+      } else {
+        onToast(`PDF saved: ${name}`);
+      }
     } catch (error) {
       onToast(`Could not save the PDF. ${errorText(error)}`, 'error');
     } finally {

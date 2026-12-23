@@ -1,4 +1,4 @@
-import type { Block, ElementType, Project, TitlePageData } from '../types';
+import type { Block, ElementType, Project, SceneMeta, TitlePageData } from '../types';
 import { uid } from './screenplay';
 
 /* ------------------------------------------------------------------ */
@@ -62,6 +62,8 @@ function cleanCue(raw: string): string {
 export interface ParsedFountain {
   titlePage: Partial<TitlePageData> & { title?: string; logline?: string };
   blocks: Block[];
+  /** Synopses ("= …" lines), keyed by the scene heading they belong to. */
+  sceneMeta: Record<string, SceneMeta>;
 }
 
 const TITLE_KEYS: Record<string, string> = {
@@ -139,7 +141,11 @@ function splitTitlePage(lines: string[]): { fields: Record<string, string>; body
   return { fields: out, bodyStart: i };
 }
 
-export function parseFountainBody(lines: string[]): Block[] {
+/**
+ * Pass `sceneMeta` when reading a whole file to collect synopses and drop page
+ * breaks. Without it (pasting), those lines stay on the page as plain text.
+ */
+export function parseFountainBody(lines: string[], sceneMeta?: Record<string, SceneMeta>): Block[] {
   const blocks: Block[] = [];
   const push = (type: ElementType, text: string) => {
     blocks.push({ id: uid('b'), type, text });
@@ -151,6 +157,21 @@ export function parseFountainBody(lines: string[]): Block[] {
     if (!line) {
       i += 1;
       continue;
+    }
+
+    if (sceneMeta) {
+      if (/^={3,}$/.test(line)) {
+        i += 1;
+        continue;
+      }
+      const synopsis = line.match(/^=(?!=)\s*(.+)$/)?.[1];
+      const scene = synopsis && [...blocks].reverse().find((b) => b.type === 'scene_heading');
+      if (scene) {
+        const earlier = sceneMeta[scene.id]?.synopsis;
+        sceneMeta[scene.id] = { synopsis: earlier ? `${earlier}\n${synopsis}` : synopsis };
+        i += 1;
+        continue;
+      }
     }
 
     // Forced action lines: one "!" applies to its own line; consecutive
@@ -200,7 +221,12 @@ export function parseFountainBody(lines: string[]): Block[] {
     // Character cue: forced with "@" or an ALL-CAPS line followed directly by
     // dialogue / parenthetical text.
     const next = i + 1 < lines.length ? lines[i + 1].trim() : '';
-    const forcedCue = line.startsWith('@');
+    const forcedCue = line.startsWith('@') && line.length > 1;
+    if (forcedCue && !next) {
+      push('character', cleanCue(line));
+      i += 1;
+      continue;
+    }
     if ((forcedCue || isCharacterCandidate(line)) && next) {
       const isNextHeading = isSceneHeadingLine(next);
       const isNextTransition = !next.startsWith('(') && isTransitionLine(next);
@@ -208,8 +234,14 @@ export function parseFountainBody(lines: string[]): Block[] {
         push('character', cleanCue(line));
         i += 1;
         let dialogue = '';
-        while (i < lines.length && lines[i].trim()) {
+        while (i < lines.length && (lines[i].trim() || (lines[i] === '  ' && lines[i + 1]?.trim()))) {
           const t = lines[i].trim();
+          if (!t) {
+            // Two spaces on their own line: a blank line inside the speech.
+            if (dialogue) dialogue += '\n\n';
+            i += 1;
+            continue;
+          }
           if (isParentheticalLine(t)) {
             if (dialogue.trim()) {
               push('dialogue', dialogue.trim());
@@ -217,7 +249,7 @@ export function parseFountainBody(lines: string[]): Block[] {
             }
             push('parenthetical', t);
           } else {
-            dialogue += (dialogue ? ' ' : '') + t;
+            dialogue += (dialogue && !dialogue.endsWith('\n') ? ' ' : '') + t;
           }
           i += 1;
         }
@@ -229,7 +261,7 @@ export function parseFountainBody(lines: string[]): Block[] {
     // Action paragraph: consecutive non-blank lines stay together.
     const paragraph: string[] = [];
     while (i < lines.length && lines[i].trim()) {
-      paragraph.push(lines[i].trim());
+      paragraph.push(lines[i].trim().replace(/^!/, ''));
       i += 1;
     }
     push('action', paragraph.join('\n'));
@@ -242,7 +274,8 @@ export function parseFountain(source: string): ParsedFountain {
   const norm = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const lines = norm.split('\n');
   const { fields, bodyStart } = splitTitlePage(lines);
-  const blocks = parseFountainBody(lines.slice(bodyStart));
+  const sceneMeta: ParsedFountain['sceneMeta'] = {};
+  const blocks = parseFountainBody(lines.slice(bodyStart), sceneMeta);
   const titlePage: ParsedFountain['titlePage'] = {};
   if (fields.title) titlePage.title = fields.title;
   if (fields.credit) titlePage.credit = fields.credit;
@@ -251,18 +284,25 @@ export function parseFountain(source: string): ParsedFountain {
   if (fields.draftDate) titlePage.draftDate = fields.draftDate;
   if (fields.contact) titlePage.contact = fields.contact;
   if (fields.logline) titlePage.logline = fields.logline;
-  return { titlePage, blocks };
+  return { titlePage, blocks, sceneMeta };
 }
 
 /** Elements that are safe to export as plain action text. */
 function actionLineSafe(line: string): boolean {
   const t = line.trim();
   if (!t) return true;
-  if (/^[.!@>]/.test(t)) return false;
+  if (/^[.!@>=#~]/.test(t)) return false;
   if (isSceneHeadingLine(t) || isTransitionLine(t)) return false;
   // An ALL-CAPS line without closing punctuation could be read as a cue.
   if (isCharacterCandidate(t) && !/[.!?]$/.test(t) && t === t.toUpperCase()) return false;
   return true;
+}
+
+function protectActionLines(text: string): string[] {
+  return text.split('\n').map((l) => {
+    const t = l.trim();
+    return actionLineSafe(t) ? t : `!${t}`;
+  });
 }
 
 export function exportFountain(project: Project): string {
@@ -299,27 +339,27 @@ export function exportFountain(project: Project): string {
     }
 
     switch (block.type) {
-      case 'scene_heading':
+      case 'scene_heading': {
         blank();
-        out.push(text.toUpperCase());
+        const heading = text.toUpperCase().replace(/\s+/g, ' ');
+        out.push(isSceneHeadingLine(heading) ? heading : `.${heading}`);
+        const synopsis = (project.sceneMeta[block.id]?.synopsis ?? '').split(/\r\n?|\n/);
+        for (const line of synopsis) if (line.trim()) out.push(`= ${line.trim()}`);
         i += 1;
         break;
+      }
 
       case 'action': {
         blank();
-        const lines = text.split('\n').map((l) => {
-          const t = l.trim();
-          if (!t) return '';
-          return actionLineSafe(t) ? t : `!${t}`;
-        });
-        out.push(...lines);
+        out.push(...protectActionLines(text));
         i += 1;
         break;
       }
 
       case 'character': {
         blank();
-        out.push(text.toUpperCase());
+        const cue = text.toUpperCase().replace(/\s+/g, ' ');
+        const cueAt = out.push(cue) - 1;
         i += 1;
         // Attach the speech that belongs to this cue.
         let wroteSpeech = false;
@@ -330,15 +370,14 @@ export function exportFountain(project: Project): string {
             if (child.type === 'parenthetical') {
               out.push(isParentheticalLine(childText) ? childText : `(${childText})`);
             } else {
-              out.push(childText);
+              out.push(...childText.split('\n').map((l) => l.trim() || '  '));
             }
             wroteSpeech = true;
           }
           i += 1;
         }
-        if (!wroteSpeech) {
-          // Nothing to attach; nothing extra to write.
-        }
+        // "@" forces cues that Fountain would otherwise read as action.
+        if (!wroteSpeech || !isCharacterCandidate(cue)) out[cueAt] = `@${cue.replace(/^@/, '')}`;
         break;
       }
 
@@ -368,7 +407,7 @@ export function exportFountain(project: Project): string {
       case 'general':
       default: {
         blank();
-        out.push(...text.split('\n').map((l) => l.trim()));
+        out.push(...protectActionLines(text));
         i += 1;
         break;
       }

@@ -242,6 +242,7 @@ The private signing key is never committed. On the maintainer's Mac the local ke
 - **Enter** moves Scene heading → Action, Action → Action, Character → Dialogue → Character, Parenthetical → Dialogue, Transition → Scene heading. In the middle of a line it splits the block like a text editor.
 - **Tab / Shift+Tab** cycles the current block through every format.
 - Typing `INT.`, `EXT.`, `INT./EXT.` from an empty block creates a scene heading; `>` makes a transition; an ALL-CAPS name + Enter in Action becomes a Character cue with a fresh Dialogue block.
+- Character cues and scene headings suggest names, locations and times already used in the script as you type. **Tab** accepts, **Esc** hides them; **Enter** keeps exactly what you typed.
 - Multi-line paste is parsed into screenplay blocks with the same context engine used for dictation.
 - Scene navigator with parsed INT/EXT, location, time and synopsis; automatic scene numbers in the gutter; active element label; undo/redo; focus mode; live pages/scenes/words/runtime.
 - Title page editor with live preview.
@@ -256,6 +257,7 @@ The private signing key is never committed. On the maintainer's Mac the local ke
 
 - **Preview & export** renders the real paginated pages, scaled to fit; the preview and PDF share the same point-based layout engine (`src/lib/pagination.ts` and `src-tauri/src/pdf.rs` are kept in lockstep).
 - Layout: US Letter 612 × 792 pt, built-in Courier 12 pt (bold headings/cues/transitions/shots, italic parentheticals), page numbers top-right, `(CONT'D)` when dialogue crosses a page, orphan/widow and stranded-heading protection, optional title page.
+- Text outside Latin-1 (Chinese, Japanese, Korean, Cyrillic, Tamil, Hindi, Arabic, Thai, …) is matched to a font installed on the device, shaped, and embedded as a small subset (`src-tauri/src/pdf_fonts.rs`). Chinese and Japanese wrap between characters. If the device has no font for a character it prints as `?` and Scripto tells you which. Emoji are not supported. `src/lib/wrap-fixtures.json` tests both layout engines against the same line breaks.
 - **Save as PDF**, **Export Fountain**, and **Save project backup** (`.scripto` JSON) use native dialogs. On Android those return `content://` URIs, which Scripto reads and writes through the Android content resolver.
 - Verified with PyMuPDF (page size, count, text and coordinates) and end-to-end saves on macOS 0.1 and Android 0.1. Scripto 0.2's PDF code is unchanged.
 
@@ -371,9 +373,10 @@ npm test
 npm run preview -- --port 4173 --strictPort &
 npm run qa:ui
 npm run qa:flows
+npm run qa:writing   # caret movement, suggestions, Fountain synopsis import
 ```
 
-`npm test` runs 64 Vitest tests across dictation rules (including freeform storytelling and scene inference), AI JSON parsing, pagination and Fountain. `cargo test --lib` runs 9 Rust tests (PDF layout/rendering and Whisper text cleanup). `scripts/qa.mjs` and `scripts/qa-extra.mjs` cover the library, typing rules, title page, preview, outline, breakdown, search, duplicate/delete, import, undo/redo, exports and responsive layouts at 1440, 960, 390 and 360 px. Set `CHROME_PATH` / `SCRIPTO_URL` to override the browser or server.
+`npm test` runs 97 Vitest tests across dictation rules (including freeform storytelling and scene inference), AI JSON parsing, pagination and Fountain. `cargo test --lib` runs 13 Rust tests (PDF layout/rendering and Whisper text cleanup). `scripts/qa.mjs` and `scripts/qa-extra.mjs` cover the library, typing rules, title page, preview, outline, breakdown, search, duplicate/delete, import, undo/redo, exports and responsive layouts at 1440, 960, 390 and 360 px. Set `CHROME_PATH` / `SCRIPTO_URL` to override the browser or server.
 
 ---
 
@@ -383,6 +386,8 @@ npm run qa:flows
 | --- | --- | --- |
 | Start / finish voice dictation | `⌘⇧M` | `Ctrl+Shift+M` |
 | Next element / split block | `Enter` | `Enter` |
+| Move between blocks | `↑` `↓` `←` `→` | `↑` `↓` `←` `→` |
+| Accept a suggested name or location | `Tab` (or `↓` then `Enter`) | `Tab` (or `↓` then `Enter`) |
 | Line break inside a block | `Shift+Enter` | `Shift+Enter` |
 | Cycle block format | `Tab` / `Shift+Tab` | `Tab` / `Shift+Tab` |
 | Remove empty block or merge upward | `Backspace` at line start | `Backspace` at line start |

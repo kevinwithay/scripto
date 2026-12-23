@@ -63,13 +63,14 @@ export function displayText(type: ElementType, text: string): string {
 }
 
 /**
- * Reduce typography to characters the PDF's built-in Courier can draw.
- * Expanded to the same number of characters wherever possible (… becomes ...).
+ * Reduce typography to plain typewriter characters (… becomes ...). Letters of
+ * any script pass through: the PDF embeds a system font for those Courier
+ * lacks. Emoji have no printable outlines and become "?".
  * The Rust exporter applies the identical mapping; keep them in sync.
  */
 export function sanitizeForLayout(raw: string): string {
   let out = '';
-  for (const ch of raw) {
+  for (const ch of raw.normalize('NFC')) {
     const code = ch.codePointAt(0) ?? 0;
     if (ch === '\u2014' || ch === '\u2013') out += '-';
     else if (ch === '\n' || ch === '\r') out += ch;
@@ -77,43 +78,94 @@ export function sanitizeForLayout(raw: string): string {
     else if (ch === '\u201C' || ch === '\u201D' || ch === '\u201E') out += '"';
     else if (ch === '\u2026') out += '...';
     else if (ch === '\u00A0' || ch === '\u2007' || ch === '\u202F' || ch === '\t') out += ' ';
-    else if (ch === '\u200B' || ch === '\uFEFF') continue;
-    else if (code >= 0x20 && code <= 0x7e) out += ch;
-    else if (code >= 0xa0 && code <= 0xff) out += ch;
-    else out += '?';
+    else if (ch === '\u200B' || ch === '\uFEFF' || (code >= 0xfe00 && code <= 0xfe0f)) continue;
+    else if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) out += '?';
+    else if (code >= 0xd800 && code <= 0xf8ff) out += '?'; // lone surrogates, private use
+    else if (code >= 0x1f000 && code <= 0x1faff) out += '?';
+    else out += ch;
   }
   return out;
 }
 
-/** Word-wrap a single logical line to a fixed character width. */
+/* Widths are whole units of 2.4 pt: a Courier character is 3 (7.2 pt), a
+ * full-width East Asian character is 5 (12 pt), a combining mark is 0. */
+const NARROW = 3;
+const WIDE = 5;
+
+const HANGUL: [number, number][] = [[0x1100, 0x115f], [0x3130, 0x318f], [0xa960, 0xa97f], [0xac00, 0xd7a3]];
+const IDEOGRAPHIC: [number, number][] = [
+  [0x2e80, 0x303e], [0x3041, 0x312f], [0x3190, 0xa4cf], [0xf900, 0xfaff],
+  [0xfe30, 0xfe6f], [0xff01, 0xff60], [0xffe0, 0xffe6], [0x20000, 0x3fffd],
+];
+const NOT_AT_LINE_START = new Set(
+  '!),.:;?]}%\'"、。，．：；！？）］｝〕〉》」』】〙〗〟％・‥ーゝゞ々ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ',
+);
+const NOT_AT_LINE_END = new Set('([{\'"（［｛〔〈《「『【〘〖〝');
+
+function inRanges(ch: string, ranges: [number, number][]): boolean {
+  const code = ch.codePointAt(0) ?? 0;
+  return ranges.some(([from, to]) => code >= from && code <= to);
+}
+
+function charWidth(ch: string): number {
+  if (ch >= ' ' && ch <= '~') return NARROW;
+  if (/[\p{M}\u200C-\u200F\u202A-\u202E\u2060-\u2069]/u.test(ch)) return 0;
+  return inRanges(ch, HANGUL) || inRanges(ch, IDEOGRAPHIC) ? WIDE : NARROW;
+}
+
+/** Chinese and Japanese wrap between characters; Korean and the rest at spaces. */
+function canBreakBetween(before: string, after: string): boolean {
+  if (NOT_AT_LINE_START.has(after) || NOT_AT_LINE_END.has(before)) return false;
+  return inRanges(before, IDEOGRAPHIC) || inRanges(after, IDEOGRAPHIC);
+}
+
+/** Split a word at its allowed breaks, hard-breaking pieces too long for a line. */
+function wordPieces(word: string, max: number): { text: string; width: number }[] {
+  const pieces: { text: string; width: number }[] = [];
+  let text = '';
+  let width = 0;
+  let previous = '';
+  const close = () => {
+    if (text) pieces.push({ text, width });
+    text = '';
+    width = 0;
+  };
+  for (const ch of word) {
+    const w = charWidth(ch);
+    if (w > 0) {
+      if ((previous && canBreakBetween(previous, ch)) || width + w > max) close();
+      previous = ch;
+    }
+    text += ch;
+    width += w;
+  }
+  close();
+  return pieces;
+}
+
+/** Wrap a single logical line to a width of `maxChars` Courier characters. */
 export function wrapLine(raw: string, maxChars: number): string[] {
   const line = sanitizeForLayout(raw).replace(/\s+/g, ' ').trim();
   if (!line) return [''];
-  const words: string[] = [];
-  for (const word of line.split(' ')) {
-    if (word.length <= maxChars) {
-      words.push(word);
-    } else {
-      // Hard-break an over-long word (a URL, an unbroken sound effect).
-      for (let i = 0; i < word.length; i += maxChars) {
-        words.push(word.slice(i, i + maxChars));
-      }
-    }
-  }
+  const max = maxChars * NARROW;
   const out: string[] = [];
   let current = '';
-  for (const word of words) {
-    if (!current) {
-      current = word;
-    } else if (current.length + 1 + word.length <= maxChars) {
-      current += ` ${word}`;
-    } else {
-      out.push(current);
-      current = word;
-    }
+  let used = 0;
+  for (const word of line.split(' ')) {
+    wordPieces(word, max).forEach((piece, i) => {
+      const gap = i === 0 && current ? NARROW : 0;
+      if (current && used + gap + piece.width > max) {
+        out.push(current);
+        current = piece.text;
+        used = piece.width;
+      } else {
+        current += (gap ? ' ' : '') + piece.text;
+        used += gap + piece.width;
+      }
+    });
   }
   if (current) out.push(current);
-  return out.length ? out : [''];
+  return out;
 }
 
 /** Wrap a block into lines, keeping typed line breaks and inner blank lines. */

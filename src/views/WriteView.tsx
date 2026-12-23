@@ -18,7 +18,7 @@ interface WriteViewProps {
   sceneMeta: Record<string, SceneMeta>;
   activeBlockId: string | null;
   focusRequest: FocusRequest | null;
-  scrollRequest?: { id: string; nonce: number } | null;
+  scrollRequest?: { id: string; nonce: number; instant?: boolean } | null;
   voiceDock?: ReactNode;
   pageCount: number;
   wordCount: number;

@@ -110,6 +110,9 @@ jobs:
           workspaces: './src-tauri -> target'
 
       - uses: android-actions/setup-android@v3
+        with:
+          # The default also asks for the retired "tools" package, which fails.
+          packages: platform-tools
 
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;28.2.13676358" "platform-tools"

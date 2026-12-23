@@ -7,6 +7,7 @@ import {
   wrapLine,
 } from './pagination';
 import type { Block } from '../types';
+import fixtures from './wrap-fixtures.json';
 import { createSampleProject } from '../data/sample';
 
 const b = (id: string, type: Block['type'], text: string): Block => ({ id, type, text });
@@ -17,7 +18,12 @@ describe('text wrapping', () => {
     expect(sanitizeForLayout('“Hi” ‘there’')).toBe('"Hi" \'there\'');
     expect(sanitizeForLayout('line\r\nnext')).toBe('line\r\nnext');
     expect(sanitizeForLayout('tide\u00A0chart')).toBe('tide chart');
-    expect(sanitizeForLayout('你好')).toBe('??');
+    expect(sanitizeForLayout('你好 Привет')).toBe('你好 Привет');
+  });
+
+  // The Rust exporter runs the same file, so preview and PDF break alike.
+  it.each(fixtures)('wraps like the PDF: $name', ({ text, max, lines }) => {
+    expect(wrapLine(text, max)).toEqual(lines);
   });
 
   it('wraps dialogue at 35 characters without losing words', () => {

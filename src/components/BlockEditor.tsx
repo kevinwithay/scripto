@@ -3,7 +3,9 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
+  useState,
   type ClipboardEvent,
   type KeyboardEvent,
 } from 'react';
@@ -11,6 +13,8 @@ import type { Block, ElementType } from '../types';
 import { ELEMENT_META, ELEMENT_TYPES } from '../types';
 import { uid } from '../lib/screenplay';
 import { parseFountainBody } from '../lib/fountain';
+import { suggestFor } from '../lib/suggest';
+import { caretXAtEdge, offsetNearX } from '../lib/caret';
 
 export type HistoryMode = 'coalesce' | 'push';
 
@@ -18,6 +22,8 @@ export interface FocusRequest {
   id: string;
   caret?: 'start' | 'end' | number;
   nonce: number;
+  /** Jump straight there instead of scrolling smoothly. */
+  instant?: boolean;
 }
 
 interface BlockEditorProps {
@@ -26,7 +32,7 @@ interface BlockEditorProps {
   onActiveChange: (id: string) => void;
   onChange: (next: Block[], history: HistoryMode) => void;
   focusRequest: FocusRequest | null;
-  scrollRequest?: { id: string; nonce: number } | null;
+  scrollRequest?: { id: string; nonce: number; instant?: boolean } | null;
 }
 
 type Caret = 'start' | 'end' | number;
@@ -71,29 +77,41 @@ function looksLikeCharacterCue(text: string): boolean {
   return /^[A-Z0-9][A-Z0-9 .'()#&/-]*$/.test(t);
 }
 
+const NO_SUGGESTIONS: string[] = [];
+
 interface BlockRowProps {
   block: Block;
   active: boolean;
   sceneNumber: number | null;
+  suggestions: string[];
+  suggestionIndex: number;
   registerRef: (id: string, el: HTMLTextAreaElement | null) => void;
-  onTextChange: (id: string, value: string) => void;
+  onTextChange: (id: string, value: string, caretAtEnd: boolean) => void;
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>, id: string) => void;
   onFocus: (id: string) => void;
   onPaste: (event: ClipboardEvent<HTMLTextAreaElement>, id: string) => void;
+  onBlur: () => void;
+  onAcceptSuggestion: (id: string, text: string) => void;
 }
 
 const BlockRow = memo(function BlockRow({
   block,
   active,
   sceneNumber,
+  suggestions,
+  suggestionIndex,
   registerRef,
   onTextChange,
   onKeyDown,
   onFocus,
   onPaste,
+  onBlur,
+  onAcceptSuggestion,
 }: BlockRowProps) {
   const localRef = useRef<HTMLTextAreaElement | null>(null);
   const meta = ELEMENT_META[block.type];
+  const listId = `suggest-${block.id}`;
+  const suggesting = suggestions.length > 0;
 
   useLayoutEffect(() => {
     const el = localRef.current;
@@ -137,11 +155,33 @@ const BlockRow = memo(function BlockRow({
         aria-label={
           sceneNumber !== null ? `Scene ${sceneNumber} heading` : `${meta.label} block`
         }
-        onChange={(e) => onTextChange(block.id, e.target.value)}
+        aria-autocomplete={suggesting ? 'list' : undefined}
+        aria-controls={suggesting ? listId : undefined}
+        aria-activedescendant={suggesting && suggestionIndex >= 0 ? `${listId}-${suggestionIndex}` : undefined}
+        onChange={(e) => onTextChange(block.id, e.target.value, e.target.selectionStart === e.target.value.length)}
         onKeyDown={(e) => onKeyDown(e, block.id)}
         onFocus={() => onFocus(block.id)}
         onPaste={(e) => onPaste(e, block.id)}
+        onBlur={onBlur}
       />
+      {suggesting && (
+        <div className="suggest-list" id={listId} role="listbox" aria-label="Suggestions">
+          {suggestions.map((text, i) => (
+            <div
+              key={text}
+              id={`${listId}-${i}`}
+              role="option"
+              aria-selected={i === suggestionIndex}
+              className={`suggest-item ${i === suggestionIndex ? 'is-active' : ''}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onAcceptSuggestion(block.id, text)}
+            >
+              <span>{text}</span>
+              {i === Math.max(0, suggestionIndex) && <kbd>Tab</kbd>}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 });
@@ -163,6 +203,17 @@ export function BlockEditor({
     if (el) nodeRefs.current.set(id, el);
     else nodeRefs.current.delete(id);
   }, []);
+
+  // Completions appear only while typing, never just from moving the caret.
+  const [suggest, setSuggest] = useState<{ id: string; index: number } | null>(null);
+  const suggestId = suggest?.id;
+  const suggestions = useMemo(
+    () => (suggestId ? suggestFor(blocks, suggestId) : NO_SUGGESTIONS),
+    [blocks, suggestId],
+  );
+  const suggestRef = useRef({ suggest, suggestions });
+  suggestRef.current = { suggest, suggestions };
+  const closeSuggestions = useCallback(() => setSuggest(null), []);
 
   const focusLocal = (id: string, caret: Caret = 'end') => {
     pendingLocal.current = { id, caret };
@@ -191,7 +242,7 @@ export function BlockEditor({
     if (!el) return;
     el.focus({ preventScroll: true });
     setCaret(el, focusRequest.caret);
-    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.scrollIntoView({ block: 'center', behavior: focusRequest.instant ? 'instant' : 'smooth' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusRequest?.nonce]);
 
@@ -201,7 +252,9 @@ export function BlockEditor({
     if (!scrollRequest) return;
     const el = nodeRefs.current.get(scrollRequest.id);
     if (!el) return;
-    el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    el.scrollIntoView(
+      scrollRequest.instant ? { block: 'center', behavior: 'instant' } : { block: 'nearest', behavior: 'smooth' },
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scrollRequest?.nonce]);
 
@@ -223,7 +276,7 @@ export function BlockEditor({
   }
 
   const handleTextChange = useCallback(
-    (id: string, value: string) => {
+    (id: string, value: string, caretAtEnd: boolean) => {
       const cur = blocksRef.current;
       const block = cur.find((b) => b.id === id);
       if (!block) return;
@@ -243,6 +296,16 @@ export function BlockEditor({
       if (type === block.type && text === block.text) return;
       const next = cur.map((b) => (b.id === id ? { ...b, type, text } : b));
       onChange(next, 'coalesce');
+      setSuggest(caretAtEnd ? { id, index: -1 } : null);
+    },
+    [onChange],
+  );
+
+  const acceptSuggestion = useCallback(
+    (id: string, text: string) => {
+      setSuggest(null);
+      focusLocal(id, 'end');
+      onChange(blocksRef.current.map((b) => (b.id === id ? { ...b, text } : b)), 'push');
     },
     [onChange],
   );
@@ -264,6 +327,58 @@ export function BlockEditor({
 
       // Let the IME finish composing on Android, macOS and Windows.
       const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+      const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
+
+      // Completion list: Tab takes the top match, arrows pick another. Enter
+      // only accepts after an explicit pick, so new names are never replaced.
+      const { suggest: open, suggestions: options } = suggestRef.current;
+      if (open?.id === id && options.length && plain && !composing) {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          const step = event.key === 'ArrowDown' ? 1 : -1;
+          const from = open.index < 0 && step < 0 ? 0 : open.index;
+          setSuggest({ id, index: (from + step + options.length) % options.length });
+          return;
+        }
+        if (event.key === 'Tab' || (event.key === 'Enter' && open.index >= 0)) {
+          event.preventDefault();
+          acceptSuggestion(id, options[Math.max(0, open.index)]);
+          return;
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          setSuggest(null);
+          return;
+        }
+      }
+      // Any other non-typing key (Enter, arrows, shortcuts) closes the list.
+      if (open && event.key.length > 1 && event.key !== 'Backspace' && event.key !== 'Shift') setSuggest(null);
+
+      // Let the caret flow between blocks as if the page were one document.
+      if (plain && !composing && el.selectionStart === el.selectionEnd && event.key.startsWith('Arrow')) {
+        const up = event.key === 'ArrowUp' || event.key === 'ArrowLeft';
+        const target = cur[index + (up ? -1 : 1)];
+        const targetEl = target && nodeRefs.current.get(target.id);
+        if (!targetEl) return;
+        let caret: number;
+        if (event.key === 'ArrowLeft') {
+          if (el.selectionStart !== 0) return;
+          caret = targetEl.value.length;
+        } else if (event.key === 'ArrowRight') {
+          if (el.selectionStart !== el.value.length) return;
+          caret = 0;
+        } else {
+          const x = caretXAtEdge(el, up ? 'first' : 'last');
+          if (x === null) return; // still inside a wrapped block
+          caret = offsetNearX(targetEl, up ? 'last' : 'first', x);
+        }
+        event.preventDefault();
+        targetEl.focus({ preventScroll: true });
+        setCaret(targetEl, caret);
+        targetEl.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        return;
+      }
 
       if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
         if (composing) return;
@@ -361,7 +476,7 @@ export function BlockEditor({
         onChange(next, 'push');
       }
     },
-    [onActiveChange, onChange],
+    [acceptSuggestion, onActiveChange, onChange],
   );
 
   const handlePaste = useCallback(
@@ -425,11 +540,15 @@ export function BlockEditor({
           block={block}
           active={activeId === block.id}
           sceneNumber={sceneNumbers.get(block.id) ?? null}
+          suggestions={suggestId === block.id ? suggestions : NO_SUGGESTIONS}
+          suggestionIndex={suggestId === block.id ? (suggest?.index ?? -1) : -1}
           registerRef={registerRef}
           onTextChange={handleTextChange}
           onKeyDown={handleKeyDown}
           onFocus={handleFocus}
           onPaste={handlePaste}
+          onBlur={closeSuggestions}
+          onAcceptSuggestion={acceptSuggestion}
         />
       ))}
     </div>
