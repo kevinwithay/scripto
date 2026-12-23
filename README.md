@@ -1,9 +1,10 @@
 # Scripto
 
-**A lightweight screenwriting studio for macOS, Windows, Linux and Android — now with on-device voice dictation (Kroko or Whisper), optional AI context from DeepSeek, and automatic updates.**
+**A lightweight screenwriting studio for macOS, Windows, Linux, Android and the web — with on-device voice dictation (Kroko or Whisper), optional AI context from DeepSeek, private cloud autosave and automatic updates.**
 
-Scripto keeps the formatting out of your way so you can stay with the story. It is built with **Rust + Tauri 2** and a small **React + TypeScript** interface. There is no account, no cloud lock-in and no telemetry. Your scripts live as plain JSON files on your device.
+Scripto keeps the formatting out of your way so you can stay with the story. It is built with **Rust + Tauri 2** and a small **React + TypeScript** interface. There is no account and no telemetry. Your scripts live as plain JSON files on your device, and with a sync key of your choosing they also autosave to your own private Cloudflare workspace so you can pick up on any browser or in the app.
 
+**Web app:** [scripto-app.pages.dev](https://scripto-app.pages.dev)
 **Repository:** [github.com/kevinwithay/scripto](https://github.com/kevinwithay/scripto)
 
 ![Scripto voice dictation in the desktop app](docs/screenshots/voice-desktop.png)
@@ -22,6 +23,15 @@ Scripto keeps the formatting out of your way so you can stay with the story. It 
 
 ---
 
+## What's new in 0.4
+
+- **Scripto on the web.** The same editor, outline, breakdown, preview and export now run at **scripto-app.pages.dev** on Cloudflare Pages. No install needed.
+- **Cloud autosave with a private sync key.** Open **Settings → Cloud sync**, choose a key of at least 8 characters, and every edit autosaves to your own Cloudflare D1 workspace about half a second after you pause. Enter the same key on another browser or in the installed app and both open the same library. The key itself is never sent to the server — the workspace id is its SHA-256.
+- **Works offline.** If the connection drops, edits stay on the device and a queue pushes them the moment the connection returns. Deletes travel as tombstones, and newer edits beat older ones across devices.
+- **No account, no passwords.** One private key per writer. Your DeepSeek API key, voice models and theme stay on each device.
+
+---
+
 ## What's new in 0.3
 
 - **Voice dictation.** Press **Dictate** (or `⌘⇧M` / `Ctrl+Shift+M`), speak naturally, pause, and watch properly formatted screenplay blocks land on the page. Speech recognition runs entirely on your device.
@@ -31,6 +41,53 @@ Scripto keeps the formatting out of your way so you can stay with the story. It 
 - **Try the AI with text first.** In **Settings → AI context**, type what you would say and press **Format with AI** to preview the blocks before you dictate. **On-device result** shows the offline rules side by side for comparison.
 - **Automatic updates.** Scripto checks GitHub Releases quietly, downloads and installs a new version in the background, and shows a **Restart & update** card when it is ready.
 - **Settings** for voice, AI and updates, from the library sidebar, the mobile settings icon, or the editor's `⋯` menu.
+
+---
+
+## Cloud sync and the web app
+
+Scripto's web app lives at **https://scripto-app.pages.dev** (Cloudflare Pages, Pages Functions and D1).
+
+### Turning it on
+
+1. On the web app or in the installed app, open **Settings → Cloud sync**.
+2. Type a sync key (at least 8 characters) and press **Connect cloud sync**.
+3. On every other device, enter the same key in **Settings → Cloud sync**. The first connection merges what is already on that device with the cloud workspace.
+
+### How it behaves
+
+- **Autosave.** Same 450 ms debounce as before. In the browser the save writes the local cache and the cloud API; in the app it writes the local JSON file first and pushes to the cloud in the background. The "Saved" badge means safe on this device; queued changes retry every 15 seconds and whenever the browser comes back online.
+- **Conflicts.** Last write wins by `updatedAt`. Push responses return the winning copy, so an older edit from another device never overwrites a newer one.
+- **Deletes.** Stored as tombstones (`deleted = 1` with the delete time). A script edited after the delete wins over the tombstone.
+- **Offline.** Everything keeps working. Edits queue in `localStorage` (`scripto.cloud.queue`) and flush when the network returns or on the next launch.
+- **What is not synced.** The DeepSeek API key and AI settings, speech models, theme and the sync key itself stay on each device. Voice dictation and AI formatting run in the installed app; the web version covers writing, editing, outline, breakdown, preview/print and Fountain/backup import-export.
+- **Storage.** Sync key → `localStorage['scripto.cloud.key']` (site origin in the browser, app webview in the app). Workspace = SHA-256 of the key. D1 tables: `projects (workspace, id, data, updated_at, updated_ms, deleted)` and `meta (workspace, initialized, updated_at)`.
+
+### API (Pages Functions, `functions/api/[[path]].js`)
+
+All calls send `Authorization: Bearer <sync key>`.
+
+| Method & path | Purpose |
+| --- | --- |
+| `GET /api/library` | `{ initialized, projects[], deleted[] }` for the workspace |
+| `POST /api/sync` | Bulk LWW merge (`projects`, `deletions`, `initialized`), returns the snapshot |
+| `POST /api/projects` | Upsert one project; returns the winning copy or tombstone |
+| `POST /api/projects/:id/delete` | Tombstone one project (`{ deletedAt }`) |
+| `POST /api/initialized` | Mark the workspace seeded |
+
+### Deploying
+
+```bash
+npm run build
+npx wrangler d1 execute scripto-cloud --remote --file=schema.sql   # first time only
+npx wrangler pages deploy                                            # reads wrangler.toml
+```
+
+Cloud QA against the deployed app (two browser contexts acting as two devices):
+
+```bash
+npm run qa:cloud
+```
 
 ---
 
@@ -224,10 +281,9 @@ In [`release/`](release/) on the maintainer's Mac (git-ignored):
 | Platform | File | Notes |
 | --- | --- | --- |
 | macOS (Apple Silicon) | `release/Scripto.app` | ~28 MB app bundle (includes the on-device speech runtime). |
-| macOS (Apple Silicon) | `release/Scripto_0.3.0_arm64.dmg` | Drag-to-Applications disk image. |
-| Android 8.0+ (arm64) | `release/Scripto_0.3.0_arm64.apk` | Signed release APK, ~47 MB. |
+| macOS (Apple Silicon) | `release/Scripto_0.4.0_arm64.dmg` | Drag-to-Applications disk image. |
 
-GitHub Releases on [kevinwithay/scripto](https://github.com/kevinwithay/scripto/releases) hold the current files (latest: **v0.3.0**) plus the updater `.tar.gz`, `.sig` and `latest.json`. The tagged **voice-model-v1** release holds the four Kroko speech-model files, and the pre-release **voice-model-v2** holds the six Whisper Base / Small files plus the shared Silero VAD model that the app downloads on demand.
+GitHub Releases on [kevinwithay/scripto](https://github.com/kevinwithay/scripto/releases) hold the current files (latest: **v0.4.0**) plus the updater `.tar.gz`, `.sig` and `latest.json`, and the web app is deployed at **https://scripto-app.pages.dev**. The tagged **voice-model-v1** release holds the four Kroko speech-model files, and the pre-release **voice-model-v2** holds the six Whisper Base / Small files plus the shared Silero VAD model that the app downloads on demand.
 
 > macOS builds are ad-hoc signed and **not notarized** (no Apple Developer ID). They run locally; for general distribution sign with a Developer ID and notarize. The Android APK is signed with a local upload key — use your own key for Google Play. Windows and Linux installers are configured in the workflow but are not compiled on this Mac.
 
@@ -345,9 +401,12 @@ Scripto/
 ├── src/                          React + TypeScript front end
 │   ├── views/                    Library, Editor, Write, Outline, Breakdown
 │   ├── components/               BlockEditor, VoiceDock, SettingsModal, UpdateBanner, modals…
-│   ├── lib/                      dictation.ts, aiFormat.ts, useUpdater.ts, pagination.ts, fountain.ts…
+│   ├── lib/                      dictation.ts, aiFormat.ts, cloud.ts, backend.ts, useUpdater.ts, pagination.ts, fountain.ts…
 │   ├── data/                     sample project + templates
 │   └── styles/                   tokens, base, library, editor, views, dialogs, voice, responsive
+├── functions/api/[[path]].js     Cloudflare Pages Functions sync API (D1)
+├── schema.sql                    D1 tables for cloud sync
+├── wrangler.toml                 Pages project + D1 binding
 ├── src-tauri/
 │   ├── src/lib.rs                Tauri commands, save-first quit, macOS menu
 │   ├── src/voice.rs              cpal capture, Kroko streaming + Whisper engines, downloads
@@ -358,7 +417,7 @@ Scripto/
 │   ├── Info.plist                NSMicrophoneUsageDescription
 │   ├── capabilities/             core, dialog, updater, process permissions
 │   └── gen/android/              Android Studio project (insets, microphone permissions, signing)
-├── scripts/                      icon generator, DMG builder, browser QA scripts
+├── scripts/                      icon generator, DMG builder, browser QA scripts (qa.mjs, qa-extra.mjs, qa-cloud.mjs)
 ├── docs/screenshots/             README images
 ├── .github/workflows/build.yml   desktop matrix + Android job
 └── release/                      built app, DMG and APK (git-ignored)
@@ -373,7 +432,11 @@ Events emitted by Rust: `voice://state`, `voice://partial`, `voice://final`, `vo
 ## Scope and honest notes
 
 - Scripto is an original app inspired by the focused, distraction-free feel of classic screenwriting tools. It is **not affiliated with Celtx**, and it does not try to reproduce Celtx's cloud production suite.
-- No cloud sync, account system, real-time collaboration, revision colours, storyboards or production breakdown exports. Everything except optional AI formatting is local.
+- No account system, real-time collaboration, revision colours, storyboards or production breakdown exports. Cloud sync is opt-in through a private key you choose — there is no sign-up and no server-side password.
+- The web version writes, edits, outlines, breaks down, previews/prints and imports/exports, but voice dictation, AI formatting and the native Save-as-PDF dialog run only in the installed app. In the browser, **Save as PDF** opens the print dialog.
+- Conflict handling is last-write-wins by `updatedAt` per script, not a character-level merge. If the same script is edited on two devices offline, the newer save wins and the older copy is replaced on the next sync.
+- The sync key is stored in local storage on each device and is never sent anywhere except as the `Authorization` header to the sync endpoint. Anyone who knows the key can read and write that workspace, so use a long phrase you do not reuse.
+- Old tombstones are kept so deletes keep propagating; they are tiny (id and timestamp).
 - iOS is not built. Windows and Linux installers are configured and covered by the workflow, but were not compiled on this Mac.
 - Dictation is English-only. Kroko is a fast community streaming model and will make more word errors on names, heavy accents or noisy rooms. Whisper Base (~161 MB) and Whisper Small (~376 MB) are offered as more accurate engines; Whisper is decoded phrase by phrase after a pause rather than word-by-word, and large downloads need a stable connection and free storage on phones. Even Whisper can mishear names or unusual words — use the AI context option or edit after dictating.
 - Model downloads are one-time and run on demand: Kroko ~71 MB, Whisper Base ~161 MB, Whisper Small ~376 MB. The desktop app is ~28 MB because the on-device speech runtime is statically linked into the binary; no speech model is bundled.
@@ -382,7 +445,7 @@ Events emitted by Rust: `voice://state`, `voice://partial`, `voice://final`, `vo
 - PDF/preview text is drawn in Courier (Windows-1252). Accented Latin characters work; non-Latin scripts become `?` in preview/PDF while remaining intact in the editor and backups. The dictation model outputs English Latin text.
 - Fountain export covers core elements; Shot/General blocks become forced action lines, so use `.scripto` backups for full fidelity. Dual dialogue is not implemented.
 - AI formatting sends finalized line text (not audio) to the endpoint you configure when enabled. Low effort is requested but reasoning models can still add a second or two; if that matters, turn AI off for instant local formatting.
-- Autosave is 450 ms with explicit flushes on Back, Done, close, quit and backgrounding. A hard crash inside that window can lose the last keystroke.
+- Autosave is 450 ms with explicit flushes on Back, Done, close, quit and backgrounding; with cloud sync on, the cloud push follows the local save (and retries from the queue if the network is down). A hard crash inside that window can lose the last keystroke.
 
 ---
 

@@ -446,6 +446,11 @@
   color: var(--moss);
 }
 
+.settings-icon.is-sync {
+  background: color-mix(in srgb, var(--ink) 9%, var(--bg-soft));
+  color: var(--ink);
+}
+
 .settings-section-head > div {
   flex: 1;
   min-width: 0;

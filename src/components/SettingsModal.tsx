@@ -3,6 +3,8 @@ import { listen } from '@tauri-apps/api/event';
 import {
   Check,
   CircleAlert,
+  Cloud,
+  CloudCheck,
   Cpu,
   Download,
   Eye,
@@ -19,6 +21,15 @@ import { DEFAULT_AI_BASE_URL, DEFAULT_AI_MODEL, ELEMENT_META } from '../types';
 import { classifyDictation, type VoiceBlock } from '../lib/dictation';
 import { parseAiClassification } from '../lib/aiFormat';
 import {
+  CLOUD_ORIGIN,
+  cloudVerifyKey,
+  flushCloudQueue,
+  getCloudKey,
+  isValidCloudKey,
+  pendingCloudChanges,
+  setCloudKey,
+} from '../lib/cloud';
+import {
   aiPreview,
   aiTest,
   downloadVoiceModel,
@@ -29,7 +40,7 @@ import {
 import type { AppUpdater } from '../lib/useUpdater';
 import { Modal } from './Modal';
 
-export type SettingsSection = 'voice' | 'ai' | 'updates';
+export type SettingsSection = 'voice' | 'ai' | 'sync' | 'updates';
 
 interface SettingsModalProps {
   open: boolean;
@@ -38,6 +49,7 @@ interface SettingsModalProps {
   updater: AppUpdater;
   onClose: () => void;
   onSaved: (settings: AppSettings) => void | Promise<void>;
+  onCloudChanged: () => void | Promise<void>;
   onNotify: (message: string, tone?: 'default' | 'error') => void;
 }
 
@@ -126,6 +138,7 @@ export function SettingsModal({
   updater,
   onClose,
   onSaved,
+  onCloudChanged,
   onNotify,
 }: SettingsModalProps) {
   const [form, setForm] = useState<AppSettings>(settings);
@@ -141,16 +154,30 @@ export function SettingsModal({
   const [tryError, setTryError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [nav, setNav] = useState<SettingsSection>(section);
+  const [syncKeyInput, setSyncKeyInput] = useState('');
+  const [syncKeySaved, setSyncKeySaved] = useState('');
+  const [showSyncKey, setShowSyncKey] = useState(false);
+  const [syncBusy, setSyncBusy] = useState<'connect' | 'disconnect' | 'sync' | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncPending, setSyncPending] = useState(0);
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const voiceRef = useRef<HTMLElement>(null);
   const aiRef = useRef<HTMLElement>(null);
+  const syncRef = useRef<HTMLElement>(null);
   const updatesRef = useRef<HTMLElement>(null);
   const tauri = isTauri();
 
   const scrollToSection = useCallback((target: SettingsSection, behavior: ScrollBehavior = 'smooth') => {
     const body = bodyRef.current;
-    const element = target === 'ai' ? aiRef.current : target === 'updates' ? updatesRef.current : voiceRef.current;
+    const element =
+      target === 'ai'
+        ? aiRef.current
+        : target === 'sync'
+          ? syncRef.current
+          : target === 'updates'
+            ? updatesRef.current
+            : voiceRef.current;
     if (!body || !element) return;
     const delta = element.getBoundingClientRect().top - body.getBoundingClientRect().top;
     body.scrollTo({ top: Math.max(0, body.scrollTop + delta - 8), behavior });
@@ -178,6 +205,13 @@ export function SettingsModal({
     setTryError(null);
     setDownload({ active: false, percent: 0, file: '', error: null });
     setDownloadEngine(null);
+    const key = getCloudKey();
+    setSyncKeyInput(key);
+    setSyncKeySaved(key);
+    setShowSyncKey(false);
+    setSyncBusy(null);
+    setSyncError(null);
+    setSyncPending(pendingCloudChanges());
     void refreshStatus();
     const timer = window.setTimeout(() => {
       scrollToSection(section, 'auto');
@@ -322,6 +356,64 @@ export function SettingsModal({
     }
   };
 
+  const handleConnectCloud = async () => {
+    const candidate = syncKeyInput.trim();
+    if (!isValidCloudKey(candidate)) {
+      setSyncError('Use at least 8 characters for your sync key.');
+      return;
+    }
+    setSyncBusy('connect');
+    setSyncError(null);
+    try {
+      await cloudVerifyKey(candidate);
+      setCloudKey(candidate);
+      setSyncKeySaved(candidate);
+      await flushCloudQueue().catch(() => undefined);
+      await onCloudChanged();
+      setSyncPending(pendingCloudChanges());
+      onNotify('Cloud sync is on. Every change now saves to your private workspace.');
+    } catch (error) {
+      setSyncError(
+        `${errorText(error)} Check your connection and try again — your key was not saved.`,
+      );
+    } finally {
+      setSyncBusy(null);
+    }
+  };
+
+  const handleDisconnectCloud = async () => {
+    setSyncBusy('disconnect');
+    setSyncError(null);
+    try {
+      setCloudKey('');
+      setSyncKeyInput('');
+      setSyncKeySaved('');
+      await onCloudChanged();
+      setSyncPending(pendingCloudChanges());
+      onNotify('Cloud sync is off. Scripts stay available on this device.');
+    } catch (error) {
+      setSyncError(errorText(error));
+    } finally {
+      setSyncBusy(null);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    setSyncBusy('sync');
+    setSyncError(null);
+    try {
+      await flushCloudQueue();
+      await onCloudChanged();
+      setSyncPending(pendingCloudChanges());
+      onNotify('Synced across your devices.');
+    } catch (error) {
+      setSyncError(errorText(error));
+      setSyncPending(pendingCloudChanges());
+    } finally {
+      setSyncBusy(null);
+    }
+  };
+
   const handleSave = async () => {
     if (saving) return;
     setSaving(true);
@@ -363,7 +455,7 @@ export function SettingsModal({
           <div>
             <p className="eyebrow">Scripto</p>
             <h2 id="settings-heading">Settings</h2>
-            <p className="modal-sub">Voice dictation, optional AI context, and app updates. Everything is stored on this device.</p>
+            <p className="modal-sub">Voice dictation, AI context, cloud sync and app updates.</p>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close settings">
             <X size={21} />
@@ -376,6 +468,9 @@ export function SettingsModal({
           </button>
           <button type="button" className={nav === 'ai' ? 'is-active' : ''} onClick={() => scrollTo('ai')}>
             <Sparkles size={15} /> AI context
+          </button>
+          <button type="button" className={nav === 'sync' ? 'is-active' : ''} onClick={() => scrollTo('sync')}>
+            <Cloud size={15} /> Cloud sync
           </button>
           <button type="button" className={nav === 'updates' ? 'is-active' : ''} onClick={() => scrollTo('updates')}>
             <RefreshCw size={15} /> Updates
@@ -529,7 +624,8 @@ export function SettingsModal({
               )}
               {!tauri && (
                 <p className="settings-muted">
-                  Voice dictation runs in the installed Scripto app. This browser preview shows the settings screen only.
+                  Voice dictation runs in the installed Scripto app. The web version is for writing, editing,
+                  preview and export.
                 </p>
               )}
             </div>
@@ -779,6 +875,150 @@ export function SettingsModal({
                   </div>
                 )}
               </div>
+            </div>
+          </section>
+
+          {/* ------------------------------------------------ cloud sync */}
+          <section ref={syncRef} className="settings-section" aria-labelledby="settings-sync-title" data-testid="settings-sync">
+            <div className="settings-section-head">
+              <span className="settings-icon is-sync">
+                <Cloud size={18} />
+              </span>
+              <div>
+                <h3 id="settings-sync-title">Cloud sync</h3>
+                <p>Autosave every script to your own Cloudflare workspace and continue on any device.</p>
+              </div>
+              <span className={`settings-state ${syncKeySaved ? 'is-ok' : 'is-off'}`} data-testid="sync-state">
+                {syncKeySaved ? (
+                  <>
+                    <Check size={13} strokeWidth={2.8} /> On
+                  </>
+                ) : (
+                  'Off'
+                )}
+              </span>
+            </div>
+
+            <div className="settings-card">
+              <div className="settings-card-copy">
+                <strong>Private sync key</strong>
+                <p>
+                  Scripto never stores this key on the server — your workspace is derived from it. Enter the same key
+                  (at least 8 characters) on scripto-app.pages.dev, in another browser, or under Settings → Cloud sync
+                  in the installed app, and every device opens the same library. A long phrase you don’t use anywhere
+                  else works well.
+                </p>
+              </div>
+
+              <label className="field">
+                <span className="field-label">
+                  Sync key <span className="field-optional">kept on this device only</span>
+                </span>
+                <div className="settings-key-wrap">
+                  <input
+                    className="text-input settings-key-input"
+                    data-testid="sync-key-input"
+                    type={showSyncKey ? 'text' : 'password'}
+                    value={syncKeyInput}
+                    onChange={(e) => {
+                      setSyncError(null);
+                      setSyncKeyInput(e.target.value);
+                    }}
+                    placeholder="At least 8 characters"
+                    autoComplete="off"
+                    spellCheck={false}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && syncKeyInput.trim() !== syncKeySaved) {
+                        e.preventDefault();
+                        void handleConnectCloud();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn settings-eye"
+                    onClick={() => setShowSyncKey((v) => !v)}
+                    aria-label={showSyncKey ? 'Hide sync key' : 'Show sync key'}
+                  >
+                    {showSyncKey ? <EyeOff size={17} /> : <Eye size={17} />}
+                  </button>
+                </div>
+              </label>
+
+              {syncError && (
+                <p className="settings-inline-error" role="alert" data-testid="sync-error">
+                  <CircleAlert size={15} /> {syncError}
+                </p>
+              )}
+
+              <div className="settings-test-row">
+                {syncKeySaved ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      data-testid="sync-now"
+                      onClick={() => void handleSyncNow()}
+                      disabled={syncBusy !== null}
+                    >
+                      {syncBusy === 'sync' ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
+                      {syncBusy === 'sync' ? 'Syncing…' : 'Sync now'}
+                    </button>
+                    {syncKeyInput.trim() !== syncKeySaved && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => void handleConnectCloud()}
+                        disabled={syncBusy !== null || !syncKeyInput.trim()}
+                      >
+                        {syncBusy === 'connect' ? <LoaderCircle size={15} className="spin" /> : <CloudCheck size={15} />}
+                        Use this key
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      data-testid="sync-disconnect"
+                      onClick={() => void handleDisconnectCloud()}
+                      disabled={syncBusy !== null}
+                    >
+                      Disconnect
+                    </button>
+                    <span className="settings-test-hint" data-testid="sync-pending">
+                      {syncPending > 0
+                        ? `${syncPending} change${syncPending === 1 ? '' : 's'} waiting to sync`
+                        : 'Every change is saved to your cloud workspace'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      data-testid="sync-connect"
+                      onClick={() => void handleConnectCloud()}
+                      disabled={syncBusy !== null || !syncKeyInput.trim()}
+                    >
+                      {syncBusy === 'connect' ? <LoaderCircle size={15} className="spin" /> : <CloudCheck size={15} />}
+                      {syncBusy === 'connect' ? 'Connecting…' : 'Connect cloud sync'}
+                    </button>
+                    <span className="settings-test-hint">
+                      {syncKeyInput.trim() && isValidCloudKey(syncKeyInput)
+                        ? `Connects to ${CLOUD_ORIGIN.replace(/^https:\/\//, '')}`
+                        : 'Without a key, scripts stay in this browser only.'}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <p className="settings-privacy">
+                <ShieldCheck size={15} />
+                <span>
+                  Autosave writes to the cloud about half a second after you stop typing. If the connection drops,
+                  edits are kept on this device and pushed the moment it returns. Your DeepSeek API key and voice
+                  models are never uploaded.
+                </span>
+              </p>
             </div>
           </section>
 

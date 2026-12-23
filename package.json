@@ -1,9 +1,9 @@
 {
   "name": "scripto",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
-  "description": "A lightweight, beautiful screenwriting studio for desktop and Android.",
+  "description": "A lightweight, beautiful screenwriting studio for desktop, Android and the web.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -19,7 +19,8 @@
     "android:build:debug": "tauri android build --debug --apk --target aarch64",
     "android:build:release": "tauri android build --apk --target aarch64",
     "qa:ui": "node scripts/qa.mjs",
-    "qa:flows": "node scripts/qa-extra.mjs"
+    "qa:flows": "node scripts/qa-extra.mjs",
+    "qa:cloud": "node scripts/qa-cloud.mjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",

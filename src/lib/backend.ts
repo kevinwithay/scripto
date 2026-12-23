@@ -3,6 +3,29 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import type { AppSettings, Project, VoiceAiSettings, VoiceStatus } from '../types';
 import { DEFAULT_SETTINGS } from '../types';
 import { normalizeProject } from './screenplay';
+import {
+  type CloudPushResult,
+  type CloudSnapshot,
+  cloudDeleteProject,
+  cloudLabel,
+  cloudMarkInitialized,
+  cloudPushProject,
+  cloudSyncLibrary,
+  enqueueCloudDelete,
+  enqueueCloudInitialized,
+  enqueueCloudSave,
+  getCloudKey,
+  isTransientCloudError,
+  mergeLibraries,
+  msOf,
+  readBrowserInitialized,
+  readBrowserProjects,
+  readTombstones,
+  recordTombstone,
+  writeBrowserInitialized,
+  writeBrowserProjects,
+  writeTombstones,
+} from './cloud';
 
 export interface LibrarySnapshot {
   projects: Project[];
@@ -21,27 +44,147 @@ export function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
 
+export { flushCloudQueue, getCloudKey } from './cloud';
+
+/* ------------------------------------------------------------------ */
+/* Cloud autosave helpers                                               */
+/* ------------------------------------------------------------------ */
+
+function sortByUpdated(projects: Project[]): Project[] {
+  return [...projects].sort((a, b) => msOf(b.updatedAt) - msOf(a.updatedAt));
+}
+
+/** Browser cache upsert so a script is on disk before the network is asked. */
+function cacheProject(project: Project): void {
+  const cache = readBrowserProjects();
+  const idx = cache.findIndex((p) => p.id === project.id);
+  if (idx >= 0) cache[idx] = project;
+  else cache.unshift(project);
+  writeBrowserProjects(cache);
+}
+
+/**
+ * The server answers a push with the winning copy. If another device saved a
+ * newer edit (or deleted the script) while this one was typing, fold that
+ * answer into the local cache.
+ */
+function applyPushResult(sent: Project, result: CloudPushResult): void {
+  if (result.deletedAt) {
+    writeBrowserProjects(readBrowserProjects().filter((p) => p.id !== sent.id));
+    recordTombstone(sent.id, result.deletedAt);
+    return;
+  }
+  if (result.project && msOf(result.project.updatedAt) > msOf(sent.updatedAt)) {
+    const cache = readBrowserProjects();
+    if (cache.some((p) => p.id === sent.id)) {
+      writeBrowserProjects(cache.map((p) => (p.id === sent.id ? result.project! : p)));
+    }
+  }
+}
+
+async function reconcileBrowser(key: string): Promise<LibrarySnapshot> {
+  const local = readBrowserProjects();
+  const localTombstones = readTombstones();
+  const localInitialized = readBrowserInitialized();
+
+  let snapshot: CloudSnapshot | null = null;
+  try {
+    snapshot = await cloudSyncLibrary(key, {
+      projects: local,
+      deletions: localTombstones,
+      initialized: localInitialized,
+    });
+  } catch {
+    snapshot = null;
+  }
+
+  if (!snapshot) {
+    return {
+      projects: sortByUpdated(local),
+      initialized: localInitialized || local.length > 0,
+      dataDir: `${cloudLabel()} · offline copy`,
+    };
+  }
+
+  const merged = mergeLibraries(local, localTombstones, snapshot);
+  writeBrowserProjects(merged.projects);
+  writeTombstones(merged.tombstones);
+  writeBrowserInitialized(snapshot.initialized || localInitialized);
+  return {
+    projects: sortByUpdated(merged.projects),
+    initialized: snapshot.initialized || localInitialized || merged.projects.length > 0,
+    dataDir: cloudLabel(),
+  };
+}
+
+async function reconcileTauri(
+  key: string,
+  local: Project[],
+  localInitialized: boolean,
+  localDataDir: string,
+): Promise<LibrarySnapshot> {
+  const localTombstones = readTombstones();
+  let snapshot: CloudSnapshot | null = null;
+  try {
+    snapshot = await cloudSyncLibrary(key, {
+      projects: local,
+      deletions: localTombstones,
+      initialized: localInitialized,
+    });
+  } catch {
+    snapshot = null;
+  }
+
+  if (!snapshot) {
+    return {
+      projects: local,
+      initialized: localInitialized,
+      dataDir: localDataDir ? `${cloudLabel()} · offline copy` : cloudLabel(),
+    };
+  }
+
+  const merged = mergeLibraries(local, localTombstones, snapshot);
+  const localById = new Map(local.map((p) => [p.id, p]));
+
+  for (const project of merged.projects) {
+    const existing = localById.get(project.id);
+    if (!existing || msOf(project.updatedAt) > msOf(existing.updatedAt)) {
+      try {
+        await invoke('save_project', { project });
+      } catch {
+        // A single unwritable file should not block the rest of the merge.
+      }
+    }
+  }
+  for (const id of merged.removedIds) {
+    if (!localById.has(id)) continue;
+    try {
+      await invoke('delete_project', { id });
+    } catch {
+      // ignore
+    }
+  }
+  if (snapshot.initialized && !localInitialized) {
+    try {
+      await invoke('mark_initialized');
+    } catch {
+      // ignore
+    }
+  }
+
+  writeTombstones(merged.tombstones);
+  return {
+    projects: sortByUpdated(merged.projects),
+    initialized: snapshot.initialized || localInitialized || merged.projects.length > 0,
+    dataDir: cloudLabel(),
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Browser fallback (handy for `npm run dev` and UI testing)           */
 /* ------------------------------------------------------------------ */
 
-const FALLBACK_KEY = 'scripto.dev.projects';
 let pendingBrowserImport: { name: string; text: string } | null = null;
-
-function readFallback(): Project[] {
-  try {
-    const raw = localStorage.getItem(FALLBACK_KEY);
-    if (!raw) return [];
-    const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? arr.map((p) => normalizeProject(p, { newId: false })) : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeFallback(projects: Project[]): void {
-  localStorage.setItem(FALLBACK_KEY, JSON.stringify(projects));
-}
 
 function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -59,6 +202,7 @@ function downloadBlob(blob: Blob, filename: string): void {
 /* ------------------------------------------------------------------ */
 
 export async function loadLibrary(): Promise<LibrarySnapshot> {
+  const key = getCloudKey();
   if (isTauri()) {
     const raw = await invoke<{ projects: unknown[]; initialized: boolean; dataDir: string }>('load_projects');
     const projects: Project[] = [];
@@ -69,39 +213,91 @@ export async function loadLibrary(): Promise<LibrarySnapshot> {
         // Rust already skips unreadable files; ignore anything malformed.
       }
     }
-    return { projects, initialized: raw.initialized, dataDir: raw.dataDir || '' };
+    if (!key) return { projects, initialized: raw.initialized, dataDir: raw.dataDir || '' };
+    return reconcileTauri(key, projects, raw.initialized, raw.dataDir || '');
   }
-  const projects = readFallback();
-  const initialized = localStorage.getItem('scripto.dev.initialized') === '1';
-  return { projects, initialized, dataDir: 'Browser preview (local storage)' };
+  if (!key) {
+    return {
+      projects: readBrowserProjects(),
+      initialized: readBrowserInitialized(),
+      dataDir: 'Saved in this browser',
+    };
+  }
+  return reconcileBrowser(key);
 }
 
 export async function markInitialized(): Promise<void> {
+  const key = getCloudKey();
   if (isTauri()) {
     await invoke('mark_initialized');
+    if (key) {
+      void cloudMarkInitialized(key).catch((error) => {
+        if (isTransientCloudError(error)) enqueueCloudInitialized();
+      });
+    }
     return;
   }
-  localStorage.setItem('scripto.dev.initialized', '1');
+  writeBrowserInitialized(true);
+  if (!key) return;
+  try {
+    await cloudMarkInitialized(key);
+  } catch (error) {
+    if (isTransientCloudError(error)) enqueueCloudInitialized();
+  }
 }
 
 export async function saveProject(project: Project): Promise<void> {
+  const key = getCloudKey();
   if (isTauri()) {
     await invoke('save_project', { project });
+    if (!key) return;
+    // The local file is already safe; the cloud push never slows typing down.
+    void cloudPushProject(key, project).catch((error) => {
+      if (isTransientCloudError(error)) enqueueCloudSave(project);
+    });
     return;
   }
-  const all = readFallback();
-  const idx = all.findIndex((p) => p.id === project.id);
-  if (idx >= 0) all[idx] = project;
-  else all.unshift(project);
-  writeFallback(all);
+
+  cacheProject(project);
+  if (!key) return;
+  try {
+    const result = await cloudPushProject(key, project);
+    applyPushResult(project, result);
+  } catch (error) {
+    if (isTransientCloudError(error)) {
+      // Saved in the browser; the queue retries as soon as the network is back.
+      enqueueCloudSave(project);
+      return;
+    }
+    throw error;
+  }
 }
 
 export async function deleteProject(id: string): Promise<void> {
+  const key = getCloudKey();
+  const deletedAt = new Date().toISOString();
   if (isTauri()) {
     await invoke('delete_project', { id });
+    if (!key) return;
+    recordTombstone(id, deletedAt);
+    void cloudDeleteProject(key, id, deletedAt).catch((error) => {
+      if (isTransientCloudError(error)) enqueueCloudDelete(id, deletedAt);
+    });
     return;
   }
-  writeFallback(readFallback().filter((p) => p.id !== id));
+
+  writeBrowserProjects(readBrowserProjects().filter((p) => p.id !== id));
+  if (!key) return;
+  recordTombstone(id, deletedAt);
+  try {
+    await cloudDeleteProject(key, id, deletedAt);
+  } catch (error) {
+    if (isTransientCloudError(error)) {
+      enqueueCloudDelete(id, deletedAt);
+      return;
+    }
+    throw error;
+  }
 }
 
 export async function exportPdf(path: string, project: Project, includeTitlePage: boolean): Promise<PdfResult> {

@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   CircleHelp,
   Clock,
+  Cloud,
   Copy,
   FileDown,
   FileText,
@@ -26,6 +27,7 @@ import { paginateScript } from '../lib/pagination';
 import { Brand } from '../components/Brand';
 import { RenameModal } from '../components/RenameModal';
 import { ConfirmModal } from '../components/ConfirmModal';
+import type { SettingsSection } from '../components/SettingsModal';
 
 export type LibrarySort = 'recent' | 'title' | 'pages';
 
@@ -45,7 +47,7 @@ interface LibraryViewProps {
   onRestoreSample: () => void;
   onToggleTheme: () => void;
   onShowHelp: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (section?: SettingsSection) => void;
 }
 
 interface ProjectStats {
@@ -93,6 +95,9 @@ export function LibraryView({
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<Project | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
+  const cloudOn = Boolean(dataDir && dataDir.toLowerCase().startsWith('cloud sync'));
+  const offlineCopy = cloudOn && Boolean(dataDir?.includes('offline'));
+  const browserOnly = dataDir === 'Saved in this browser';
 
   useEffect(() => {
     if (!menuFor) return;
@@ -188,7 +193,10 @@ export function LibraryView({
           <button type="button" className="side-action" onClick={onImport}>
             <FileUp size={17} /> Import a script
           </button>
-          <button type="button" className="side-action" onClick={onOpenSettings}>
+          <button type="button" className="side-action" onClick={() => onOpenSettings('sync')}>
+            <Cloud size={17} /> Cloud sync
+          </button>
+          <button type="button" className="side-action" onClick={() => onOpenSettings()}>
             <Settings size={17} /> Voice, AI &amp; updates
           </button>
           <button type="button" className="side-action" onClick={onToggleTheme}>
@@ -198,9 +206,15 @@ export function LibraryView({
           <button type="button" className="side-action" onClick={onShowHelp}>
             <CircleHelp size={17} /> Shortcuts
           </button>
-          <div className="sidebar-meta" title={dataDir ? `Projects folder: ${dataDir}` : undefined}>
+          <div className="sidebar-meta" title={dataDir || undefined}>
             <span className="status-dot" />
-            Stored on this device
+            {dataDir && dataDir.toLowerCase().startsWith('cloud sync')
+              ? dataDir.includes('offline')
+                ? 'Cloud sync · offline copy'
+                : 'Synced to your cloud'
+              : dataDir === 'Saved in this browser'
+                ? 'Stored in this browser'
+                : 'Stored on this device'}
           </div>
         </div>
       </aside>
@@ -223,7 +237,7 @@ export function LibraryView({
             <button type="button" className="icon-btn" onClick={onShowHelp} aria-label="Keyboard shortcuts">
               <CircleHelp size={19} />
             </button>
-            <button type="button" className="icon-btn" onClick={onOpenSettings} aria-label="Voice, AI and update settings">
+            <button type="button" className="icon-btn" onClick={() => onOpenSettings()} aria-label="Settings">
               <Settings size={19} />
             </button>
             <button type="button" className="btn btn-primary mobile-new" onClick={onNew} aria-label="New script">
@@ -238,8 +252,24 @@ export function LibraryView({
               <p className="eyebrow">Library</p>
               <h1>Your scripts</h1>
               <p className="library-sub">
-                Every draft stays on this device. Pick up where you left off, or start something new.
+                {cloudOn
+                  ? offlineCopy
+                    ? 'Cloud sync is offline right now. Keep writing — changes are kept here and pushed when you reconnect.'
+                    : 'Every change autosaves to your private cloud workspace. Continue on any browser or in the Scripto app.'
+                  : browserOnly
+                    ? 'Every draft stays in this browser. Turn on cloud sync to continue on your other devices.'
+                    : 'Every draft stays on this device. Pick up where you left off, or start something new.'}
               </p>
+              {!cloudOn && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm library-sync-cta"
+                  onClick={() => onOpenSettings('sync')}
+                  data-testid="library-sync-cta"
+                >
+                  <Cloud size={15} /> Turn on cloud sync
+                </button>
+              )}
             </div>
             {projects.length > 0 && (
               <div className="library-tools">

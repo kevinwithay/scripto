@@ -257,6 +257,19 @@
   text-wrap: balance;
 }
 
+.library-sync-cta {
+  margin-top: 10px;
+  padding-left: 0;
+  padding-right: 0;
+  color: var(--accent-ink);
+}
+
+.library-sync-cta:hover {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .library-tools {
   display: flex;
   flex: none;

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Scripto",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "identifier": "com.scripto.studio",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -32,8 +32,8 @@
     "targets": "all",
     "category": "Productivity",
     "shortDescription": "A lightweight, beautiful screenwriting studio.",
-    "longDescription": "Scripto is a focused screenwriting app with automatic screenplay formatting, voice dictation with contextual AI formatting, index cards, a scene and character breakdown, clean PDF export and automatic updates. Your projects stay on your device.",
-    "copyright": "© 2026 Scripto",
+    "longDescription": "Scripto is a focused screenwriting app with automatic screenplay formatting, voice dictation with contextual AI formatting, index cards, a scene and character breakdown, clean PDF export and optional private cloud sync. Your projects stay yours.",
+    "copyright": "\u00a9 2026 Scripto",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

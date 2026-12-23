@@ -113,7 +113,7 @@ await page.click('.more-btn');
 await page.waitForSelector('.more-menu');
 await page.waitForTimeout(250);
 await page.screenshot({ path: `${OUT}/11-more-menu.png` });
-await page.click('.more-menu button:nth-child(2)');
+await page.click('.more-menu button:has-text("Keyboard shortcuts")');
 await page.waitForSelector('.shortcuts-modal');
 await page.waitForTimeout(250);
 await page.screenshot({ path: `${OUT}/12-shortcuts.png` });

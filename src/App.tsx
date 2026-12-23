@@ -21,6 +21,7 @@ import { exportFountain, parseFountain } from './lib/fountain';
 import {
   chooseSavePath,
   deleteProject as deleteProjectFile,
+  flushCloudQueue,
   isTauri,
   loadLibrary,
   loadSettings,
@@ -203,6 +204,16 @@ export default function App() {
   }, [persistProject]);
 
   /* ---------------- settings + automatic updates ---------------- */
+
+  /** Re-read the library after the sync key changes or the writer presses Sync now. */
+  const refreshLibrary = useCallback(async () => {
+    await flushAll();
+    await flushCloudQueue().catch(() => undefined);
+    const snapshot = await loadLibrary();
+    const list = [...snapshot.projects].sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt));
+    applyProjects(list);
+    setDataDir(snapshot.dataDir);
+  }, [applyProjects, flushAll]);
 
   const updater = useAppUpdater({ enabled: settings.autoUpdate, beforeRestart: flushAll });
 
@@ -620,7 +631,7 @@ export default function App() {
           onRestoreSample={handleRestoreSample}
           onToggleTheme={toggleTheme}
           onShowHelp={() => setHelpOpen(true)}
-          onOpenSettings={() => openSettings('voice')}
+          onOpenSettings={(section) => openSettings(section ?? 'voice')}
         />
       )}
 
@@ -642,6 +653,7 @@ export default function App() {
         updater={updater}
         onClose={() => setSettingsOpen(false)}
         onSaved={handleSettingsSaved}
+        onCloudChanged={refreshLibrary}
         onNotify={showToast}
       />
 
