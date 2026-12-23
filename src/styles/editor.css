@@ -651,7 +651,7 @@
   margin-top: 0;
 }
 
-.script-input {
+:is(.script-input, .script-mirror) {
   display: block;
   width: 100%;
   min-height: 24px;
@@ -690,28 +690,28 @@
   opacity: 0.62;
 }
 
-.script-block[data-type='scene_heading'] .script-input {
+.script-block[data-type='scene_heading'] :is(.script-input, .script-mirror) {
   font-weight: 700;
   text-transform: uppercase;
 }
 
-.script-block[data-type='character'] .script-input {
+.script-block[data-type='character'] :is(.script-input, .script-mirror) {
   font-weight: 700;
   text-transform: uppercase;
 }
 
-.script-block[data-type='transition'] .script-input {
+.script-block[data-type='transition'] :is(.script-input, .script-mirror) {
   font-weight: 700;
   text-align: right;
   text-transform: uppercase;
 }
 
-.script-block[data-type='shot'] .script-input {
+.script-block[data-type='shot'] :is(.script-input, .script-mirror) {
   font-weight: 700;
   text-transform: uppercase;
 }
 
-.script-block[data-type='parenthetical'] .script-input,
+.script-block[data-type='parenthetical'] :is(.script-input, .script-mirror),
 .script-block[data-type='parenthetical'] .script-input::placeholder {
   font-style: italic;
 }
@@ -845,4 +845,90 @@
 .suggest-item.is-active {
   background: var(--accent-tint);
   color: var(--ink);
+}
+
+/* ------------------------------------------------------------------ */
+/* Find and replace                                                    */
+/* ------------------------------------------------------------------ */
+
+.script-mirror {
+  position: absolute;
+  inset: 0;
+  color: transparent;
+  pointer-events: none;
+}
+
+.script-mirror + .script-input {
+  position: relative;
+}
+
+.script-mirror mark {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: transparent;
+}
+
+.script-mirror mark.is-current {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.find-bar {
+  position: absolute;
+  top: 64px;
+  right: 26px;
+  z-index: 15;
+  display: grid;
+  gap: 8px;
+  width: min(400px, calc(100% - 24px));
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-md);
+}
+
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.find-row > input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.find-count {
+  color: var(--faint);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.find-options {
+  gap: 16px;
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.find-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 700px) {
+  .find-bar {
+    right: 12px;
+    left: 12px;
+    width: auto;
+  }
 }

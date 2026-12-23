@@ -1,4 +1,4 @@
-import { CornerDownLeft, FileDown, Mic, Plus, Redo2, Undo2, X } from 'lucide-react';
+import { CornerDownLeft, FileDown, Mic, Plus, Redo2, Search, Undo2, X } from 'lucide-react';
 import { Modal } from './Modal';
 
 interface ShortcutsModalProps {
@@ -124,6 +124,15 @@ export function ShortcutsModal({ open, onClose, modKey, theme, onToggleTheme, on
                 <kbd>{modKey}</kbd>
                 <kbd>Shift</kbd>
                 <kbd>Z</kbd>
+              </span>
+            </div>
+            <div>
+              <span>
+                <Search size={15} /> Find and replace
+              </span>
+              <span>
+                <kbd>{modKey}</kbd>
+                <kbd>F</kbd>
               </span>
             </div>
             <div>

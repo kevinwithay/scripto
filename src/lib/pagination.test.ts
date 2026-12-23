@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  countWords,
   buildTitlePage,
   paginateScript,
   sanitizeForLayout,
@@ -45,6 +46,15 @@ describe('text wrapping', () => {
       'Second para.',
     ]);
     expect(wrapBlock('   \n  ', 60, false)).toEqual([]);
+  });
+});
+
+describe('word count', () => {
+  it('counts Chinese and Japanese by character', () => {
+    expect(countWords('She waits - alone.')).toBe(4);
+    expect(countWords('陈伟走进厨房，看见 a letter。')).toBe(10);
+    expect(countWords('안녕하세요 여러분')).toBe(2);
+    expect(countWords('  ')).toBe(0);
   });
 });
 

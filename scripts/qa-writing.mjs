@@ -110,6 +110,35 @@ await press('ArrowDown', 'Enter');
 c = await caret();
 check('Down then Enter picks a time', c.value === 'INT. KITCHEN - NIGHT', c);
 
+// Find and replace
+const values = () => page.$$eval('.script-input', (all) => all.map((el) => el.value));
+await page.locator('.view-tab').first().click();
+const before = await values();
+await page.keyboard.press('ControlOrMeta+f');
+await page.keyboard.type('mara');
+await page.waitForSelector('.script-mirror mark.is-current');
+const drift = await page.evaluate(() => {
+  const mark = document.querySelector('.script-mirror');
+  const box = mark.getBoundingClientRect();
+  const input = mark.parentElement.querySelector('.script-input').getBoundingClientRect();
+  return Math.max(Math.abs(box.left - input.left), Math.abs(box.top - input.top), Math.abs(box.width - input.width), Math.abs(box.height - input.height));
+});
+check('Highlights line up with the text', drift < 1, drift);
+await page.fill('[aria-label="Replace with"]', 'Nina');
+await page.click('text="Replace all"');
+const renamed = await values();
+check('Replace all renames the cue in capitals', renamed.includes('NINA') && !renamed.some((v) => /mara/i.test(v)), renamed);
+await page.keyboard.press('ControlOrMeta+z');
+check('One undo restores every replacement', JSON.stringify(await values()) === JSON.stringify(before), await values());
+await page.keyboard.press('Escape');
+check('Escape closes find', (await page.locator('.find-bar').count()) === 0);
+
+// Undo belongs to the field being typed in.
+await page.click('.topbar-title-input');
+await page.keyboard.type('X');
+await page.keyboard.press('ControlOrMeta+z');
+check('Undo in the title leaves the script alone', JSON.stringify(await values()) === JSON.stringify(before), await values());
+
 check('No browser errors', errors.length === 0, errors);
 await browser.close();
 console.log(`FAILURES: ${failures}`);

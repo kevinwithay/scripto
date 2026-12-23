@@ -23,14 +23,19 @@ import {
   deleteProject as deleteProjectFile,
   flushCloudQueue,
   isTauri,
+  getCloudKey,
+  type LibrarySnapshot,
   loadLibrary,
   loadSettings,
   markInitialized,
+  onConflictCopy,
   pickAndReadText,
   saveProject,
   saveSettings,
   writeTextFile,
 } from './lib/backend';
+import { msOf } from './lib/cloud';
+import { mergeLoaded } from './lib/library';
 import { useAppUpdater } from './lib/useUpdater';
 import { LibraryView } from './views/LibraryView';
 import { EditorView } from './views/EditorView';
@@ -79,6 +84,8 @@ function titleFromFileName(path: string): string {
   return name.replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+const CONFLICT_MESSAGE = 'This script was also edited on another device. Both versions are in your library.';
+
 export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const projectsRef = useRef<Project[]>([]);
@@ -104,6 +111,9 @@ export default function App() {
   const dirtyRef = useRef(new Set<string>());
   const revisionsRef = useRef(new Map<string, number>());
   const writeChains = useRef(new Map<string, Promise<void>>());
+  const failedRef = useRef(new Set<string>());
+  /** Bumped to remount the editor when its script was replaced from another device. */
+  const [replacedCount, setReplacedCount] = useState(0);
 
   /* ---------------- theme ---------------- */
 
@@ -162,11 +172,23 @@ export default function App() {
           await saveProject(latest);
           if ((revisionsRef.current.get(id) ?? 0) === seq) {
             dirtyRef.current.delete(id);
+            failedRef.current.delete(id);
             if (activeIdRef.current === id && !dirtyRef.current.has(id)) setSaveStatus('saved');
           }
         } catch (error) {
           if (activeIdRef.current === id) setSaveStatus('error');
-          showToast(`Couldn’t save “${latest.title}”. ${errorText(error)}`, 'error');
+          // Say it once, then keep trying quietly until it works.
+          if (!failedRef.current.has(id)) {
+            failedRef.current.add(id);
+            showToast(`Couldn’t save “${latest.title}”. ${errorText(error)}`, 'error');
+          }
+          if (!saveTimers.current.has(id)) {
+            const retry = window.setTimeout(() => {
+              saveTimers.current.delete(id);
+              void persistRef.current(id);
+            }, 10_000);
+            saveTimers.current.set(id, retry);
+          }
           throw error;
         }
       });
@@ -175,6 +197,9 @@ export default function App() {
     },
     [showToast],
   );
+
+  const persistRef = useRef(persistProject);
+  persistRef.current = persistProject;
 
   const scheduleSave = useCallback(
     (id: string, delay = 450) => {
@@ -205,15 +230,67 @@ export default function App() {
 
   /* ---------------- settings + automatic updates ---------------- */
 
+  const adoptSnapshot = useCallback(
+    (snapshot: LibrarySnapshot, start: Project[], revisions: Map<string, number>) => {
+      const touched = (id: string) =>
+        dirtyRef.current.has(id) || revisionsRef.current.get(id) !== revisions.get(id);
+      const update = mergeLoaded(start, projectsRef.current, snapshot.projects, touched);
+      applyProjects(update.projects);
+      setDataDir(snapshot.dataDir);
+      for (const copy of update.copies) {
+        dirtyRef.current.add(copy.id);
+        void persistRef.current(copy.id);
+      }
+      const active = activeIdRef.current;
+      if (active && update.replaced.includes(active)) {
+        setReplacedCount((n) => n + 1);
+        showToast('Updated with changes from another device.');
+      }
+      if (update.copies.length || snapshot.conflicts?.length) showToast(CONFLICT_MESSAGE);
+    },
+    [applyProjects, showToast],
+  );
+
   /** Re-read the library after the sync key changes or the writer presses Sync now. */
   const refreshLibrary = useCallback(async () => {
     await flushAll();
     await flushCloudQueue().catch(() => undefined);
-    const snapshot = await loadLibrary();
-    const list = [...snapshot.projects].sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt));
-    applyProjects(list);
-    setDataDir(snapshot.dataDir);
-  }, [applyProjects, flushAll]);
+    const start = projectsRef.current;
+    const revisions = new Map(revisionsRef.current);
+    adoptSnapshot(await loadLibrary(), start, revisions);
+  }, [adoptSnapshot, flushAll]);
+
+  // Coming back to Scripto picks up what other devices saved in the meantime.
+  useEffect(() => {
+    let last = Date.now();
+    let running = false;
+    const onReturn = () => {
+      if (document.visibilityState !== 'visible' || !getCloudKey() || running) return;
+      if (Date.now() - last < 30_000) return;
+      // Leave open dialogs and dictation alone.
+      if (document.querySelector('.modal-card, .voice-dock')) return;
+      running = true;
+      void refreshLibrary()
+        .catch(() => undefined)
+        .finally(() => {
+          running = false;
+          last = Date.now();
+        });
+    };
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
+    return () => {
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, [refreshLibrary]);
+
+  useEffect(() => {
+    onConflictCopy((copy) => {
+      applyProjects((prev) => [copy, ...prev.filter((p) => p.id !== copy.id)]);
+      showToast(CONFLICT_MESSAGE);
+    });
+  }, [applyProjects, showToast]);
 
   const updater = useAppUpdater({ enabled: settings.autoUpdate, beforeRestart: flushAll });
 
@@ -336,7 +413,17 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
-        const snapshot = await loadLibrary();
+        // Show what is on this device at once; the cloud catches up behind it.
+        let snapshot = await loadLibrary({ localOnly: true });
+        const syncAfter = snapshot.initialized && Boolean(getCloudKey());
+        if (!snapshot.initialized && getCloudKey()) snapshot = await loadLibrary();
+        if (snapshot.damaged?.length) {
+          const n = snapshot.damaged.length;
+          showToast(
+            `${n} script file${n === 1 ? '' : 's'} couldn’t be read and ${n === 1 ? 'is' : 'are'} still in your projects folder: ${snapshot.damaged.join(', ')}`,
+            'error',
+          );
+        }
         let list = snapshot.projects;
         if (!snapshot.initialized) {
           const sample = createSampleProject(new Date());
@@ -350,8 +437,10 @@ export default function App() {
         }
         if (cancelled) return;
         list = [...list].sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt));
-        applyProjects(list);
+        // Anything created while loading stays.
+        applyProjects((prev) => [...prev, ...list.filter((p) => !prev.some((mine) => mine.id === p.id))]);
         setDataDir(snapshot.dataDir);
+        if (syncAfter) void refreshLibrary().catch(() => undefined);
       } catch (error) {
         if (!cancelled) showToast(`Couldn’t open your library. ${errorText(error)}`, 'error');
       } finally {
@@ -407,7 +496,9 @@ export default function App() {
 
   const handleProjectChange = useCallback(
     (next: Project) => {
-      const updated: Project = { ...next, updatedAt: new Date().toISOString() };
+      // Never step backwards, even if a synced copy came from a device with a fast clock.
+      const stamp = Math.max(Date.now(), msOf(next.updatedAt) + 1);
+      const updated: Project = { ...next, updatedAt: new Date(stamp).toISOString() };
       revisionsRef.current.set(updated.id, (revisionsRef.current.get(updated.id) ?? 0) + 1);
       applyProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
       dirtyRef.current.add(updated.id);
@@ -598,7 +689,7 @@ export default function App() {
     <>
       {view === 'project' && activeProject ? (
         <EditorView
-          key={activeProject.id}
+          key={`${activeProject.id}:${replacedCount}`}
           project={activeProject}
           saveStatus={saveStatus}
           theme={theme}

@@ -18,6 +18,7 @@ import {
   Moon,
   MoreHorizontal,
   ScanText,
+  Search,
   Settings,
   SquarePen,
   Sun,
@@ -116,6 +117,7 @@ export function EditorView({
   const [titleOpen, setTitleOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState<string | null>(null);
   const moreRef = useRef<HTMLDivElement>(null);
 
   const projectRef = useRef(project);
@@ -672,6 +674,15 @@ export function EditorView({
       if (document.querySelector('.modal-card')) return;
       const mod = event.metaKey || event.ctrlKey;
       if (!mod || event.altKey) return;
+      // Other text fields (title, synopsis) keep their own undo.
+      const field = event.target;
+      if (
+        (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) &&
+        !field.classList.contains('script-input') &&
+        !field.closest('.find-bar')
+      ) {
+        return;
+      }
       const key = event.key.toLowerCase();
       if (key === 'z') {
         event.preventDefault();
@@ -685,6 +696,32 @@ export function EditorView({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [undo, redo]);
+
+  const openFind = useCallback(() => {
+    const el = document.querySelector<HTMLTextAreaElement>('.script-block.is-active .script-input');
+    const selected = el ? el.value.slice(el.selectionStart, el.selectionEnd) : '';
+    setTab('write');
+    setFindQuery(selected.includes('\n') ? '' : selected);
+  }, []);
+
+  // Find and replace (Cmd/Ctrl + F).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector('.modal-card')) return;
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'f') return;
+      event.preventDefault();
+      const open = document.querySelector<HTMLInputElement>('.find-bar input');
+      if (open) {
+        open.focus();
+        open.select();
+      } else {
+        openFind();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [openFind]);
 
   // Preview & export shortcut (Cmd/Ctrl + Shift + E).
   useEffect(() => {
@@ -799,7 +836,7 @@ export function EditorView({
             disabled={voicePhase === 'finishing'}
             aria-pressed={voiceActive}
             aria-label={voiceActive ? 'Finish voice dictation' : 'Start voice dictation'}
-            title={voiceActive ? 'Finish dictation and place the last words' : 'Dictate (⌘⇧M)'}
+            title={voiceActive ? 'Finish dictation and place the last words' : `Dictate (${/Mac|iPhone|iPad/i.test(navigator.userAgent) ? '⌘⇧M' : 'Ctrl+Shift+M'})`}
           >
             {voicePhase === 'loading' || voicePhase === 'finishing' ? (
               <LoaderCircle size={17} className="spin" />
@@ -831,6 +868,16 @@ export function EditorView({
             </button>
             {moreOpen && (
               <div className="more-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    openFind();
+                  }}
+                >
+                  <Search size={16} /> Find and replace
+                </button>
                 <button
                   type="button"
                   role="menuitem"
@@ -888,6 +935,9 @@ export function EditorView({
             focusRequest={focusRequest}
             scrollRequest={scrollRequest}
             voiceDock={voiceDock}
+            findQuery={findQuery}
+            onOpenFind={openFind}
+            onCloseFind={() => setFindQuery(null)}
             pageCount={analysis.layout.pageCount}
             wordCount={analysis.layout.wordCount}
             canUndo={canUndo}

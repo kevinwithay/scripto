@@ -24,6 +24,20 @@ describe('scene heading parsing', () => {
     expect(parseHeading('INT. MOM’S DINER - DAY').location).toBe('MOM’S DINER');
   });
 
+  it('reads times beyond single English words', () => {
+    const time = (heading: string) => [parseHeading(heading).location, parseHeading(heading).time];
+    expect(time('INT. 厨房 - 夜')).toEqual(['厨房', '夜']);
+    expect(time('EXT. CAFÉ - CRÉPUSCULE')).toEqual(['CAFÉ', 'CRÉPUSCULE']);
+    expect(time('INT. HOUSE - DAY 2')).toEqual(['HOUSE', 'DAY 2']);
+    expect(time('INT. LAB - 3:15 AM')).toEqual(['LAB', '3:15 AM']);
+    expect(time('INT. FLAT - 4B')).toEqual(['FLAT - 4B', '']);
+  });
+
+  it('imports accented and Cyrillic character names', () => {
+    const { blocks } = parseFountain('INT. BAR - DAY\n\nJOSÉ\nHola.\n\nМАРИЯ\nПривет.\n');
+    expect(blocks.map((b) => b.type)).toEqual(['scene_heading', 'character', 'dialogue', 'character', 'dialogue']);
+  });
+
   it('handles headings with no time or no prefix', () => {
     expect(parseHeading('INT. WAREHOUSE')).toMatchObject({ intExt: 'INT', location: 'WAREHOUSE', time: '' });
     expect(parseHeading('THE OLD HOUSE')).toMatchObject({ intExt: '', location: 'THE OLD HOUSE', time: '' });

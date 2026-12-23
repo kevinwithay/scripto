@@ -85,13 +85,13 @@ describe('Tauri app with a sync key', () => {
       dataDir: '/data',
     });
     invokeMock.mockResolvedValue(undefined);
-    fetchMock.mockResolvedValueOnce(
-      jsonResponse({
-        initialized: true,
-        projects: [remoteNewer, remoteOnly],
-        deleted: [{ id: 'c', deletedAt: '2026-12-23T02:30:00.000Z' }],
-      }),
-    );
+    const cloud = {
+      initialized: true,
+      projects: [remoteNewer, remoteOnly],
+      deleted: [{ id: 'c', deletedAt: '2026-12-23T02:30:00.000Z' }],
+    };
+    fetchMock.mockResolvedValueOnce(jsonResponse(cloud));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ...cloud, projects: [...cloud.projects, localOnly] }));
 
     const snapshot = await backend.loadLibrary();
 
@@ -103,11 +103,13 @@ describe('Tauri app with a sync key', () => {
     expect(snapshot.initialized).toBe(true);
     expect(snapshot.dataDir).toContain('Cloud sync');
 
-    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(fetchMock.mock.calls[0][0])).toBe('https://scripto-app.pages.dev/api/library');
+    const [url, init] = fetchMock.mock.calls[1];
     expect(String(url)).toBe('https://scripto-app.pages.dev/api/sync');
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer my-secret-sync-key');
     const sent = JSON.parse(String(init.body)) as { projects: Project[]; deletions: unknown[]; initialized: boolean };
-    expect(sent.projects.map((p) => p.id).sort()).toEqual(['a', 'b', 'c']);
+    // Only what the cloud lacks goes up.
+    expect(sent.projects.map((p) => p.id)).toEqual(['b']);
     expect(sent.initialized).toBe(true);
 
     const saves = invokeMock.mock.calls.filter(([cmd]) => cmd === 'save_project').map(([, args]) => args.project);
@@ -121,13 +123,14 @@ describe('Tauri app with a sync key', () => {
     store.set('scripto.cloud.key', 'my-secret-sync-key');
     const p = project('a', '2026-12-23T05:00:00.000Z', 'Edited');
     invokeMock.mockResolvedValueOnce(undefined);
-    fetchMock.mockResolvedValueOnce(jsonResponse({ project: p, deletedAt: null }));
+    fetchMock.mockResolvedValue(jsonResponse({ project: p, deletedAt: null }));
 
     await backend.saveProject(p);
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const pushes = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/projects'));
+    await vi.waitFor(() => expect(pushes()).toHaveLength(1));
 
     expect(invokeMock).toHaveBeenCalledWith('save_project', { project: p });
-    const [url, init] = fetchMock.mock.calls[0];
+    const [url, init] = pushes()[0];
     expect(String(url)).toBe('https://scripto-app.pages.dev/api/projects');
     expect(JSON.parse(String(init.body)).project.id).toBe('a');
   });
@@ -142,13 +145,12 @@ describe('Tauri app with a sync key', () => {
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(store.get('scripto.cloud.queue') ?? '').toContain('Offline edit'));
 
-    fetchMock.mockResolvedValueOnce(
-      jsonResponse({ initialized: true, projects: [p], deleted: [] }),
-    );
+    fetchMock.mockResolvedValueOnce(jsonResponse({ initialized: true, projects: [], deleted: [] }));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ initialized: true, projects: [p], deleted: [] }));
     await backend.flushCloudQueue();
 
-    const [, init] = fetchMock.mock.calls[1];
-    expect(String(fetchMock.mock.calls[1][0])).toContain('/api/sync');
+    const [url, init] = fetchMock.mock.calls[2];
+    expect(String(url)).toContain('/api/sync');
     expect(JSON.parse(String(init.body)).projects[0].title).toBe('Offline edit');
     expect(store.get('scripto.cloud.queue')).toBeUndefined();
   });

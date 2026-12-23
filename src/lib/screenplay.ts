@@ -1,6 +1,6 @@
 import { ELEMENT_TYPES, type Block, type ElementType, type Project, type SceneMeta, type TitlePageData } from '../types';
 import { getTemplate } from '../data/templates';
-import { paginateScript, type ScriptLayout } from './pagination';
+import { countWords, paginateScript, type ScriptLayout } from './pagination';
 
 export function uid(prefix = 'id'): string {
   const c = globalThis.crypto as Crypto | undefined;
@@ -68,6 +68,10 @@ export interface ParsedHeading {
 
 const PREFIX_RE = /^(INT\.?\/EXT\.?|EXT\.?\/INT\.?|INT\/EXT|EXT\/INT|I\/E\.?|INT\.?|EXT\.?|EST\.?)\s+(.*)$/i;
 
+/** "- NIGHT", "- DAY 2", "- 3 AM", "- 夜": after the last dash, starting with a letter or a clock time. */
+const TIME_OF_DAY =
+  /^(.*?)\s+[-–—]\s+((?:\p{L}|\d{1,2}(?:[:.]\d\d)?\s*[AP]\.?M\b)[\p{L}\p{M}\p{N} .,:'’]*)$/iu;
+
 export function normalizeIntExt(raw: string): string {
   const v = raw.toUpperCase().replace(/\s+/g, '').replace(/\./g, '');
   if (v === 'INT/EXT' || v === 'EXT/INT' || v === 'I/E' || v === 'IE') return 'INT/EXT';
@@ -83,7 +87,7 @@ export function parseHeading(text: string): ParsedHeading {
   const m = raw.match(PREFIX_RE);
   const intExt = m ? normalizeIntExt(m[1]) : '';
   const rest = m ? m[2].trim() : raw;
-  const dash = rest.match(/^(.*?)\s+[-–—]\s+([A-Za-z][A-Za-z .']*)$/);
+  const dash = rest.match(TIME_OF_DAY);
   if (dash) {
     return {
       intExt,
@@ -163,11 +167,6 @@ export function rosterName(cue: string): string {
   const upper = cue.replace(/\s+/g, ' ').trim().toUpperCase();
   const stripped = upper.replace(/(\s*\([^)]*\))+\s*$/g, '').trim();
   return stripped || upper;
-}
-
-function countWords(text: string): number {
-  const t = text.trim();
-  return t ? t.split(/\s+/).length : 0;
 }
 
 const SPEECH_CHILD: ElementType[] = ['dialogue', 'parenthetical'];

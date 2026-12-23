@@ -5,12 +5,14 @@ import {
   Minimize2,
   Plus,
   Redo2,
+  Search,
   Undo2,
 } from 'lucide-react';
 import type { Block, ElementType, SceneMeta } from '../types';
 import { ELEMENT_META, ELEMENT_TYPES } from '../types';
 import { activeSceneId, getScenes } from '../lib/screenplay';
 import type { HistoryMode } from '../components/BlockEditor';
+import { FindBar, type FoundText } from '../components/FindBar';
 import { BlockEditor, type FocusRequest } from '../components/BlockEditor';
 
 interface WriteViewProps {
@@ -20,6 +22,10 @@ interface WriteViewProps {
   focusRequest: FocusRequest | null;
   scrollRequest?: { id: string; nonce: number; instant?: boolean } | null;
   voiceDock?: ReactNode;
+  /** Search text to start with while find is open, otherwise null. */
+  findQuery: string | null;
+  onOpenFind: () => void;
+  onCloseFind: () => void;
   pageCount: number;
   wordCount: number;
   canUndo: boolean;
@@ -33,6 +39,8 @@ interface WriteViewProps {
   onRedo: () => void;
 }
 
+const MOD = /Mac|iPhone|iPad/i.test(navigator.userAgent) ? '⌘' : 'Ctrl+';
+
 export function WriteView({
   blocks,
   sceneMeta,
@@ -40,6 +48,9 @@ export function WriteView({
   focusRequest,
   scrollRequest,
   voiceDock,
+  findQuery,
+  onOpenFind,
+  onCloseFind,
   pageCount,
   wordCount,
   canUndo,
@@ -53,6 +64,7 @@ export function WriteView({
   onRedo,
 }: WriteViewProps) {
   const [focusMode, setFocusMode] = useState(false);
+  const [found, setFound] = useState<FoundText | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<HTMLElement>(null);
 
@@ -181,10 +193,19 @@ export function WriteView({
             <button
               type="button"
               className="icon-btn toolbar-icon"
+              onClick={onOpenFind}
+              aria-label="Find and replace"
+              title={`Find and replace (${MOD}F)`}
+            >
+              <Search size={18} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn toolbar-icon"
               onClick={onUndo}
               disabled={!canUndo}
               aria-label="Undo"
-              title={`Undo (${'⌘Z'})`}
+              title={`Undo (${MOD}Z)`}
             >
               <Undo2 size={18} />
             </button>
@@ -232,6 +253,19 @@ export function WriteView({
           </button>
         )}
 
+        {findQuery !== null && (
+          <FindBar
+            blocks={blocks}
+            initialQuery={findQuery}
+            onFound={setFound}
+            onReplace={(next) => onBlocksChange(next, 'push')}
+            onClose={(at) => {
+              onCloseFind();
+              if (at) onRequestFocus(at.id, at.end);
+            }}
+          />
+        )}
+
         <div className="sheet-scroll" ref={scrollRef}>
           <div className="sheet-wrap">
             <div className="sheet" style={{ ['--page-accent' as string]: currentMeta.color }} onClick={handleSheetBackground}>
@@ -242,6 +276,7 @@ export function WriteView({
                 onChange={onBlocksChange}
                 focusRequest={focusRequest}
                 scrollRequest={scrollRequest}
+                found={found}
               />
             </div>
           </div>

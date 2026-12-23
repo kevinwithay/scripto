@@ -42,8 +42,8 @@ function isCharacterCandidate(raw: string): boolean {
   if (line.startsWith('@')) line = line.slice(1).trim();
   if (!line || line.length > 40) return false;
   if (/^[>!.]/.test(line)) return false;
-  if (/[a-z]/.test(line)) return false;
-  if (!/[A-Z]{2}/.test(line)) return false;
+  if (/\p{Ll}/u.test(line)) return false;
+  if (!/\p{Lu}{2}/u.test(line)) return false;
   if (/[.!?,;:]$/.test(line)) return false;
   if (isSceneHeadingLine(line) || isTransitionLine(line)) return false;
   return true;

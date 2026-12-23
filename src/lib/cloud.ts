@@ -17,10 +17,13 @@ export const CLOUD_ORIGIN = 'https://scripto-app.pages.dev';
 const KEY_STORAGE = 'scripto.cloud.key';
 const QUEUE_STORAGE = 'scripto.cloud.queue';
 const TOMB_STORAGE = 'scripto.cloud.tombstones';
+const BASE_STORAGE = 'scripto.cloud.base';
 const BROWSER_PROJECTS_KEY = 'scripto.dev.projects';
 const BROWSER_INIT_KEY = 'scripto.dev.initialized';
 const REQUEST_TIMEOUT_MS = 12000;
 const PUSH_TIMEOUT_MS = 8000;
+/** The API refuses bodies over 2.5 MB, so larger libraries go up in parts. */
+const MAX_UPLOAD_CHARS = 1_500_000;
 
 export interface CloudTombstone {
   id: string;
@@ -73,11 +76,13 @@ function storageGet(name: string): string | null {
   }
 }
 
-function storageSet(name: string, value: string): void {
+function storageSet(name: string, value: string): boolean {
   try {
     localStorage.setItem(name, value);
+    return true;
   } catch {
     // Storage can be unavailable (private mode, quota); callers degrade accordingly.
+    return false;
   }
 }
 
@@ -114,6 +119,7 @@ export function setCloudKey(key: string): void {
   if (previous !== next) {
     writeQueue(emptyQueue());
     writeTombstones([]);
+    storageRemove(BASE_STORAGE);
   }
 }
 
@@ -159,8 +165,11 @@ export function readBrowserProjects(): Project[] {
   }
 }
 
+/** Throws when the browser refuses, so a script is never reported as saved when it is not. */
 export function writeBrowserProjects(projects: Project[]): void {
-  storageSet(BROWSER_PROJECTS_KEY, JSON.stringify(projects));
+  if (!storageSet(BROWSER_PROJECTS_KEY, JSON.stringify(projects))) {
+    throw new Error('This browser’s storage is full or blocked. Export a backup, then free some space.');
+  }
 }
 
 export function readBrowserInitialized(): boolean {
@@ -203,6 +212,68 @@ export function recordTombstone(id: string, deletedAt: string): void {
   const previous = map.get(id);
   if (!previous || msOf(deletedAt) >= msOf(previous)) map.set(id, deletedAt);
   writeTombstones(Array.from(map, ([itemId, when]) => ({ id: itemId, deletedAt: when })));
+}
+
+/* ------------------------------------------------------------------ */
+/* Conflicts                                                            */
+/* ------------------------------------------------------------------ */
+
+/** Per script: the `updatedAt` this device and the cloud last agreed on. */
+export function readBase(): Record<string, string> {
+  try {
+    const parsed: unknown = JSON.parse(storageGet(BASE_STORAGE) || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function setBase(projects: Project[], replace = false): void {
+  const base = replace ? {} : readBase();
+  for (const project of projects) base[project.id] = project.updatedAt;
+  storageSet(BASE_STORAGE, JSON.stringify(base));
+}
+
+export function sameScript(a: Project, b: Project): boolean {
+  const content = (p: Project) =>
+    JSON.stringify([p.title, p.logline, p.titlePage, p.includeTitlePage, p.blocks, p.sceneMeta]);
+  return content(a) === content(b);
+}
+
+/** Keeps the version that would otherwise be overwritten. The id is stable, so repeats do not pile up. */
+export function conflictCopy(loser: Project): Project {
+  return {
+    ...loser,
+    id: `${loser.id.slice(0, 70)}-c${msOf(loser.updatedAt).toString(36)}`,
+    title: `${loser.title} (conflicted copy)`,
+  };
+}
+
+/**
+ * Copies of versions about to lose a merge although the winner never saw them:
+ * both sides changed since they last agreed, or a script was deleted elsewhere
+ * while this device still had unsent edits.
+ */
+export function findConflicts(
+  localProjects: Project[],
+  snapshot: CloudSnapshot,
+  base: Record<string, string>,
+): Project[] {
+  const remoteById = new Map(snapshot.projects.map((p) => [p.id, p]));
+  const deletedById = new Map(snapshot.deleted.map((t) => [t.id, t.deletedAt]));
+  const copies: Project[] = [];
+  for (const local of localProjects) {
+    const agreed = msOf(base[local.id]);
+    if (!agreed || msOf(local.updatedAt) === agreed) continue;
+    const remote = remoteById.get(local.id);
+    if (remote) {
+      if (msOf(remote.updatedAt) === agreed || sameScript(local, remote)) continue;
+      copies.push(conflictCopy(msOf(local.updatedAt) > msOf(remote.updatedAt) ? remote : local));
+    } else if (msOf(deletedById.get(local.id)) >= msOf(local.updatedAt)) {
+      copies.push(conflictCopy(local));
+    }
+  }
+  return copies;
 }
 
 /* ------------------------------------------------------------------ */
@@ -389,8 +460,32 @@ export async function cloudVerifyKey(key: string): Promise<void> {
   await request<unknown>('/api/library', key, { method: 'GET' }, PUSH_TIMEOUT_MS);
 }
 
+export async function cloudReadLibrary(key: string): Promise<CloudSnapshot> {
+  return parseSnapshot(await request<unknown>('/api/library', key, { method: 'GET' }));
+}
+
+/** Group scripts so each request stays under the API's size limit. */
+export function uploadBatches(projects: Project[], maxChars = MAX_UPLOAD_CHARS): Project[][] {
+  const batches: Project[][] = [[]];
+  let size = 0;
+  for (const project of projects) {
+    const length = JSON.stringify(project).length;
+    if (size && size + length > maxChars) {
+      batches.push([]);
+      size = 0;
+    }
+    batches[batches.length - 1].push(project);
+    size += length;
+  }
+  return batches;
+}
+
 export async function cloudSyncLibrary(key: string, payload: CloudSyncPayload): Promise<CloudSnapshot> {
-  const raw = await request<unknown>('/api/sync', key, { method: 'POST', body: JSON.stringify(payload) });
+  let raw: unknown = null;
+  for (const [i, projects] of uploadBatches(payload.projects ?? []).entries()) {
+    const body = i === 0 ? { ...payload, projects } : { projects };
+    raw = await request<unknown>('/api/sync', key, { method: 'POST', body: JSON.stringify(body) });
+  }
   return parseSnapshot(raw);
 }
 
@@ -432,12 +527,76 @@ export async function cloudMarkInitialized(key: string): Promise<void> {
 /* Queue flush                                                          */
 /* ------------------------------------------------------------------ */
 
+type ConflictListener = (copy: Project) => void | Promise<void>;
+let conflictListener: ConflictListener = () => undefined;
+
+/** The backend registers how a conflicted copy is stored and shown. */
+export function onConflict(listener: ConflictListener): void {
+  conflictListener = listener;
+}
+
+let cloudTurn: Promise<unknown> = Promise.resolve();
+
+/** One cloud operation at a time, so a device never mistakes its own upload for someone else's. */
+export function cloudExclusive<T>(work: () => Promise<T>): Promise<T> {
+  const run = cloudTurn.then(work, work);
+  cloudTurn = run.catch(() => undefined);
+  return run;
+}
+
+/** After this long without contact, look for other devices' edits before overwriting. */
+const STALE_AFTER_MS = 90_000;
+let lastContact = 0;
+
+export function noteCloudContact(): void {
+  lastContact = Date.now();
+}
+
+/** The same script stamped just after `when`, so last-write-wins accepts it. */
+function stampedAfter(project: Project, when: string): Project {
+  if (msOf(project.updatedAt) > msOf(when)) return project;
+  return { ...project, updatedAt: new Date(msOf(when) + 1).toISOString() };
+}
+
+/**
+ * Upload the version being written on this device. If the cloud holds one this
+ * device never saw, that one is kept as a conflicted copy first.
+ */
+export async function cloudPushLatest(key: string, project: Project): Promise<void> {
+  const keepUnseen = async (remote: Project) => {
+    if (msOf(remote.updatedAt) !== msOf(readBase()[project.id]) && !sameScript(remote, project)) {
+      await conflictListener(conflictCopy(remote));
+    }
+  };
+  let sending = project;
+  if (Date.now() - lastContact > STALE_AFTER_MS) {
+    const remote = (await cloudReadLibrary(key)).projects.find((p) => p.id === project.id);
+    if (remote && msOf(readBase()[project.id])) {
+      await keepUnseen(remote);
+      sending = stampedAfter(sending, remote.updatedAt);
+    }
+  }
+  let result = await cloudPushProject(key, sending);
+  if (result.project && msOf(result.project.updatedAt) > msOf(sending.updatedAt)) {
+    // Another device's clock runs ahead.
+    await keepUnseen(result.project);
+    sending = stampedAfter(sending, result.project.updatedAt);
+    result = await cloudPushProject(key, sending);
+  } else if (result.deletedAt && !readTombstones().some((t) => t.id === project.id)) {
+    // Deleted elsewhere while it is being written here: the writing wins.
+    sending = stampedAfter(sending, result.deletedAt);
+    result = await cloudPushProject(key, sending);
+  }
+  noteCloudContact();
+  if (result.project && msOf(result.project.updatedAt) === msOf(sending.updatedAt)) setBase([sending]);
+}
+
 let flushing: Promise<void> | null = null;
 
 /** Push anything that failed while offline. Throws only for permanent errors. */
 export function flushCloudQueue(): Promise<void> {
   if (flushing) return flushing;
-  flushing = doFlush().finally(() => {
+  flushing = cloudExclusive(doFlush).finally(() => {
     flushing = null;
   });
   return flushing;
@@ -447,6 +606,11 @@ async function doFlush(): Promise<void> {
   const key = getCloudKey();
   const queue = readQueue();
   if (!key || (!queue.saves.length && !queue.deletes.length && !queue.initialized)) return;
+
+  // Edits made offline may meet a version another device saved meanwhile.
+  const before = await cloudReadLibrary(key);
+  const copies = findConflicts(queue.saves, before, readBase());
+  for (const copy of copies) await conflictListener(copy);
 
   const snapshot = await cloudSyncLibrary(key, {
     projects: queue.saves,
@@ -462,6 +626,11 @@ async function doFlush(): Promise<void> {
     writeTombstones(merged.tombstones);
     if (snapshot.initialized) writeBrowserInitialized(true);
   }
+
+  // Only versions this device really holds count as agreed.
+  const sentAt = new Map(queue.saves.map((item) => [item.id, msOf(item.updatedAt)]));
+  setBase(snapshot.projects.filter((p) => sentAt.get(p.id) === msOf(p.updatedAt)));
+  noteCloudContact();
 
   // Drop only what was actually sent; anything queued while in flight stays.
   const current = readQueue();

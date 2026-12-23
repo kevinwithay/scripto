@@ -1,7 +1,7 @@
 {
   "name": "scripto",
   "private": true,
-  "version": "0.5.0-1",
+  "version": "0.5.0-2",
   "type": "module",
   "description": "A lightweight, beautiful screenwriting studio for desktop, Android and the web.",
   "scripts": {
@@ -21,6 +21,7 @@
     "qa:ui": "node scripts/qa.mjs",
     "qa:flows": "node scripts/qa-extra.mjs",
     "qa:writing": "node scripts/qa-writing.mjs",
+    "qa:sync": "node scripts/qa-sync.mjs",
     "qa:cloud": "node scripts/qa-cloud.mjs"
   },
   "dependencies": {

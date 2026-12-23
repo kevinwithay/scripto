@@ -57,7 +57,9 @@ Scripto's web app lives at **https://scripto-app.pages.dev** (Cloudflare Pages, 
 ### How it behaves
 
 - **Autosave.** Same 450 ms debounce as before. In the browser the save writes the local cache and the cloud API; in the app it writes the local JSON file first and pushes to the cloud in the background. The "Saved" badge means safe on this device; queued changes retry every 15 seconds and whenever the browser comes back online.
-- **Conflicts.** Last write wins by `updatedAt`. Push responses return the winning copy, so an older edit from another device never overwrites a newer one.
+- **Conflicts.** Last write wins by `updatedAt`, and the version that loses is kept in the library as *“Title (conflicted copy)”* whenever the winner had not seen it. Before saving over a script after more than 90 seconds without contact, Scripto checks the cloud first. Two devices typing in the same script within that window still resolve to the last write.
+- **Staying current.** The local library opens immediately and syncs behind it. Returning to Scripto picks up changes from other devices.
+- **Large libraries.** Only scripts the cloud lacks are uploaded, in parts below the API's 2.5 MB request limit.
 - **Deletes.** Stored as tombstones (`deleted = 1` with the delete time). A script edited after the delete wins over the tombstone.
 - **Offline.** Everything keeps working. Edits queue in `localStorage` (`scripto.cloud.queue`) and flush when the network returns or on the next launch.
 - **What is not synced.** The DeepSeek API key and AI settings, speech models, theme and the sync key itself stay on each device. Voice dictation and AI formatting run in the installed app; the web version covers writing, editing, outline, breakdown, preview/print and Fountain/backup import-export.
@@ -243,6 +245,7 @@ The private signing key is never committed. On the maintainer's Mac the local ke
 - **Tab / Shift+Tab** cycles the current block through every format.
 - Typing `INT.`, `EXT.`, `INT./EXT.` from an empty block creates a scene heading; `>` makes a transition; an ALL-CAPS name + Enter in Action becomes a Character cue with a fresh Dialogue block.
 - Character cues and scene headings suggest names, locations and times already used in the script as you type. **Tab** accepts, **Esc** hides them; **Enter** keeps exactly what you typed.
+- **Find and replace** (⌘F / Ctrl+F) with whole-word and match-case options. Names written in capitals stay in capitals, and one undo reverses Replace all.
 - Multi-line paste is parsed into screenplay blocks with the same context engine used for dictation.
 - Scene navigator with parsed INT/EXT, location, time and synopsis; automatic scene numbers in the gutter; active element label; undo/redo; focus mode; live pages/scenes/words/runtime.
 - Title page editor with live preview.
@@ -376,7 +379,7 @@ npm run qa:flows
 npm run qa:writing   # caret movement, suggestions, Fountain synopsis import
 ```
 
-`npm test` runs 97 Vitest tests across dictation rules (including freeform storytelling and scene inference), AI JSON parsing, pagination and Fountain. `cargo test --lib` runs 13 Rust tests (PDF layout/rendering and Whisper text cleanup). `scripts/qa.mjs` and `scripts/qa-extra.mjs` cover the library, typing rules, title page, preview, outline, breakdown, search, duplicate/delete, import, undo/redo, exports and responsive layouts at 1440, 960, 390 and 360 px. Set `CHROME_PATH` / `SCRIPTO_URL` to override the browser or server.
+`npm test` runs 114 Vitest tests across two-device cloud sync (against the real API code and schema), dictation rules (including freeform storytelling and scene inference), AI JSON parsing, pagination and Fountain. `cargo test --lib` runs 15 Rust tests (PDF layout/rendering, script backups and Whisper text cleanup). `npm run qa:sync` checks sync in two browsers without contacting the deployed site. `scripts/qa.mjs` and `scripts/qa-extra.mjs` cover the library, typing rules, title page, preview, outline, breakdown, search, duplicate/delete, import, undo/redo, exports and responsive layouts at 1440, 960, 390 and 360 px. Set `CHROME_PATH` / `SCRIPTO_URL` to override the browser or server.
 
 ---
 

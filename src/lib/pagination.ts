@@ -7,6 +7,17 @@ import type { Block, ElementType, Project } from '../types';
  * points on US Letter (612 × 792), Courier 12 pt, 54 lines to a page.
  * If you change one, change the other and update tests/pagination.test.ts.
  */
+/** Chinese and Japanese have no spaces: each of these characters counts as a word. */
+const WORD_CHARACTER = /[\u3005\u3041-\u3096\u30a1-\u30fa\u30fc\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{3fffd}]/gu;
+const WIDE_PUNCTUATION = /[\u3000-\u3004\u3006-\u303f\u30fb\uff00-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/g;
+
+/** Mirrors `count_words` in pdf.rs. */
+export function countWords(text: string): number {
+  const characters = text.match(WORD_CHARACTER)?.length ?? 0;
+  const rest = characters ? text.replace(WORD_CHARACTER, ' ').replace(WIDE_PUNCTUATION, ' ') : text;
+  return characters + (rest.match(/\S+/g)?.length ?? 0);
+}
+
 export const PAGE_W = 612;
 export const PAGE_H = 792;
 export const LINE_H = 12;
@@ -471,7 +482,7 @@ export function paginateScript(blocks: Block[]): ScriptLayout {
   for (const block of blocks) {
     const trimmed = block.text.trim();
     if (!trimmed) continue;
-    wordCount += trimmed.split(/\s+/).length;
+    wordCount += countWords(trimmed);
     if (block.type === 'scene_heading') sceneCount += 1;
   }
 

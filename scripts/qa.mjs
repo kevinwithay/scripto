@@ -216,7 +216,7 @@ await m.click('.more-btn');
 await m.waitForSelector('.more-menu');
 await m.waitForTimeout(250);
 await m.screenshot({ path: `${OUT}/35-mobile-more.png` });
-await m.click('.more-menu button:nth-child(1)');
+await m.click('.more-menu button:has-text("Title page")');
 await m.waitForSelector('.title-modal');
 await m.waitForTimeout(350);
 await m.screenshot({ path: `${OUT}/36-mobile-title.png` });

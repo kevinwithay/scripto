@@ -8,12 +8,15 @@ import {
   useState,
   type ClipboardEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react';
 import type { Block, ElementType } from '../types';
 import { ELEMENT_META, ELEMENT_TYPES } from '../types';
 import { uid } from '../lib/screenplay';
 import { parseFountainBody } from '../lib/fountain';
 import { suggestFor } from '../lib/suggest';
+import type { Match } from '../lib/find';
+import type { FoundText } from './FindBar';
 import { caretXAtEdge, offsetNearX } from '../lib/caret';
 
 export type HistoryMode = 'coalesce' | 'push';
@@ -33,6 +36,8 @@ interface BlockEditorProps {
   onChange: (next: Block[], history: HistoryMode) => void;
   focusRequest: FocusRequest | null;
   scrollRequest?: { id: string; nonce: number; instant?: boolean } | null;
+  /** Search results to highlight. */
+  found?: FoundText | null;
 }
 
 type Caret = 'start' | 'end' | number;
@@ -69,15 +74,36 @@ function looksLikeCharacterCue(text: string): boolean {
   const t = text.trim();
   if (t !== text || t.length < 2 || t.length > 28) return false;
   if (t.includes('\n')) return false;
-  if (/[a-z]/.test(t)) return false;
-  if (!/[A-Z]{2}/.test(t)) return false;
+  if (/\p{Ll}/u.test(t)) return false;
+  if (!/\p{Lu}{2}/u.test(t)) return false;
   if (/[.!?,;:]$/.test(t)) return false;
   if (t.split(/\s+/).length > 4) return false;
   if (/^(INT|EXT|EST|INT\/EXT|EXT\/INT|I\/E)[.\s]/.test(t)) return false;
-  return /^[A-Z0-9][A-Z0-9 .'()#&/-]*$/.test(t);
+  return /^[\p{Lu}0-9][\p{Lu}\p{M}0-9 .'’()#&/-]*$/u.test(t);
 }
 
 const NO_SUGGESTIONS: string[] = [];
+
+/** Textareas cannot mark part of their text, so the marks sit on an identical copy behind them. */
+function Highlights({ text, matches, current }: { text: string; matches: Match[]; current: Match | null }) {
+  const parts: ReactNode[] = [];
+  let from = 0;
+  for (const match of matches) {
+    parts.push(
+      text.slice(from, match.start),
+      <mark key={match.start} className={match === current ? 'is-current' : undefined}>
+        {text.slice(match.start, match.end)}
+      </mark>,
+    );
+    from = match.end;
+  }
+  return (
+    <div className="script-mirror" aria-hidden="true">
+      {parts}
+      {text.slice(from)}
+    </div>
+  );
+}
 
 interface BlockRowProps {
   block: Block;
@@ -85,6 +111,8 @@ interface BlockRowProps {
   sceneNumber: number | null;
   suggestions: string[];
   suggestionIndex: number;
+  matches?: Match[];
+  currentMatch: Match | null;
   registerRef: (id: string, el: HTMLTextAreaElement | null) => void;
   onTextChange: (id: string, value: string, caretAtEnd: boolean) => void;
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>, id: string) => void;
@@ -100,6 +128,8 @@ const BlockRow = memo(function BlockRow({
   sceneNumber,
   suggestions,
   suggestionIndex,
+  matches,
+  currentMatch,
   registerRef,
   onTextChange,
   onKeyDown,
@@ -140,6 +170,7 @@ const BlockRow = memo(function BlockRow({
           {meta.label}
         </span>
       )}
+      {matches && <Highlights text={block.text} matches={matches} current={currentMatch} />}
       <textarea
         ref={attach}
         className="script-input"
@@ -193,6 +224,7 @@ export function BlockEditor({
   onChange,
   focusRequest,
   scrollRequest,
+  found,
 }: BlockEditorProps) {
   const blocksRef = useRef(blocks);
   blocksRef.current = blocks;
@@ -265,6 +297,16 @@ export function BlockEditor({
       if (!alive.has(id)) nodeRefs.current.delete(id);
     }
   }, [blocks]);
+
+  const matchesByBlock = useMemo(() => {
+    const map = new Map<string, Match[]>();
+    for (const match of found?.matches ?? []) {
+      const list = map.get(match.id);
+      if (list) list.push(match);
+      else map.set(match.id, [match]);
+    }
+    return map;
+  }, [found?.matches]);
 
   const sceneNumbers = new Map<string, number>();
   let sceneCounter = 0;
@@ -542,6 +584,8 @@ export function BlockEditor({
           sceneNumber={sceneNumbers.get(block.id) ?? null}
           suggestions={suggestId === block.id ? suggestions : NO_SUGGESTIONS}
           suggestionIndex={suggestId === block.id ? (suggest?.index ?? -1) : -1}
+          matches={matchesByBlock.get(block.id)}
+          currentMatch={found?.current?.id === block.id ? found.current : null}
           registerRef={registerRef}
           onTextChange={handleTextChange}
           onKeyDown={handleKeyDown}

@@ -721,15 +721,30 @@ pub fn build_pages(project: &Project, include_title_page: bool) -> Vec<Vec<Place
 fn word_count(blocks: &[Block]) -> usize {
     blocks
         .iter()
-        .map(|b| {
-            let text = b.text.trim();
-            if text.is_empty() {
-                0
-            } else {
-                text.split_whitespace().count()
-            }
-        })
+        .map(|b| count_words(&b.text))
         .sum()
+}
+
+/// Chinese and Japanese have no spaces, so each character counts as a word.
+/// Mirrors `countWords` in pagination.ts.
+fn count_words(text: &str) -> usize {
+    let is_word = |c: char| {
+        matches!(c, '\u{3005}' | '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30FA}' | '\u{30FC}'
+            | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFD}')
+    };
+    let is_punctuation = |c: char| {
+        matches!(c, '\u{3000}'..='\u{3004}' | '\u{3006}'..='\u{303F}' | '\u{30FB}' | '\u{FF00}'..='\u{FF0F}'
+            | '\u{FF1A}'..='\u{FF20}' | '\u{FF3B}'..='\u{FF40}' | '\u{FF5B}'..='\u{FF65}')
+    };
+    let characters = text.chars().filter(|c| is_word(*c)).count();
+    if characters == 0 {
+        return text.split_whitespace().count();
+    }
+    characters
+        + text
+            .split(|c: char| c.is_whitespace() || is_word(c) || is_punctuation(c))
+            .filter(|part| !part.is_empty())
+            .count()
 }
 
 pub fn count_pages(project: &Project, include_title_page: bool) -> Result<(usize, usize, usize), String> {
@@ -900,6 +915,13 @@ mod tests {
         assert_eq!(sanitize("“Hi” ‘there’"), "\"Hi\" 'there'");
         assert_eq!(sanitize("line\r\nnext"), "line\r\nnext");
         assert_eq!(sanitize("tide\u{00A0}chart"), "tide chart");
+    }
+
+    #[test]
+    fn counts_words_like_the_preview() {
+        assert_eq!(count_words("She waits - alone."), 4);
+        assert_eq!(count_words("陈伟走进厨房，看见 a letter。"), 10);
+        assert_eq!(count_words("안녕하세요 여러분"), 2);
     }
 
     #[test]
