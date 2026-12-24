@@ -120,6 +120,12 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      # The Rust cache keeps this crate's "done" marker but not the libraries it
+      # downloads and copies into the APK, so its build script has to run again.
+      - name: Refresh the bundled speech library
+        working-directory: src-tauri
+        run: cargo clean -p sherpa-onnx-sys --release --target aarch64-linux-android
+
       - name: Build signed release APK
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
