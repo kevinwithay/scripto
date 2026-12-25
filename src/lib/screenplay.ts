@@ -1,12 +1,19 @@
-import { ELEMENT_TYPES, type Block, type ElementType, type Project, type SceneMeta, type TitlePageData } from '../types';
+import {
+  ELEMENT_TYPES,
+  createEmptyProduction,
+  type Block,
+  type ElementType,
+  type Project,
+  type SceneMeta,
+  type TitlePageData,
+} from '../types';
 import { getTemplate } from '../data/templates';
 import { countWords, paginateScript, type ScriptLayout } from './pagination';
+import { uid } from './id';
+import { normalizeShots } from './shots';
+import { normalizeProduction } from './producer';
 
-export function uid(prefix = 'id'): string {
-  const c = globalThis.crypto as Crypto | undefined;
-  if (c && typeof c.randomUUID === 'function') return `${prefix}-${c.randomUUID()}`;
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-}
+export { uid } from './id';
 
 export function safeFileName(title: string, ext: string): string {
   const clean = title
@@ -50,6 +57,8 @@ export function createProject(input: {
       { id: uid('b'), type: 'action', text: '' },
     ],
     sceneMeta: {},
+    shots: [],
+    production: createEmptyProduction(),
     createdAt: iso,
     updatedAt: iso,
     schemaVersion: 1,
@@ -346,6 +355,8 @@ export function normalizeProject(raw: unknown, opts: { title?: string; newId?: b
     includeTitlePage: raw.includeTitlePage !== false,
     blocks,
     sceneMeta,
+    shots: normalizeShots(raw.shots),
+    production: normalizeProduction(raw.production),
     createdAt: created,
     updatedAt: str(raw.updatedAt, created),
     schemaVersion: 1,

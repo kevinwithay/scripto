@@ -1,6 +1,6 @@
 [package]
 name = "scripto"
-version = "0.5.0-2"
+version = "0.6.0"
 description = "A lightweight, beautiful screenwriting studio"
 authors = ["Scripto"]
 edition = "2021"
@@ -30,6 +30,7 @@ unicode-normalization = "0.1"
 sherpa-onnx = "2.0.4"
 cpal = "0.18"
 ureq = { version = "2", features = ["json"] }
+base64 = "0.22"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 tauri-plugin-updater = "2"

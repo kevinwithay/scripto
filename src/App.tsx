@@ -18,6 +18,8 @@ import {
   uid,
 } from './lib/screenplay';
 import { exportFountain, parseFountain } from './lib/fountain';
+import { remapShotsForCopy } from './lib/shots';
+import { remapProductionForCopy } from './lib/producer';
 import {
   chooseSavePath,
   deleteProject as deleteProjectFile,
@@ -543,6 +545,8 @@ export default function App() {
         title: `${source.title} (copy)`,
         blocks,
         sceneMeta,
+        shots: remapShotsForCopy(source.shots ?? [], idMap),
+        production: remapProductionForCopy(source.production, idMap),
         createdAt: nowIso,
         updatedAt: nowIso,
       };

@@ -10,6 +10,8 @@ import {
   Check,
   CircleAlert,
   CircleHelp,
+  Clapperboard,
+  ClipboardList,
   FileDown,
   FileText,
   LayoutGrid,
@@ -49,6 +51,8 @@ import type { HistoryMode, FocusRequest } from '../components/BlockEditor';
 import { WriteView } from './WriteView';
 import { OutlineView } from './OutlineView';
 import { BreakdownView } from './BreakdownView';
+import { ShotsView } from './ShotsView';
+import { ProduceView } from './ProduceView';
 import { TitlePageModal } from '../components/TitlePageModal';
 import { PreviewModal } from '../components/PreviewModal';
 
@@ -92,6 +96,8 @@ const TABS: { id: ProjectTab; label: string; icon: typeof SquarePen }[] = [
   { id: 'write', label: 'Write', icon: SquarePen },
   { id: 'outline', label: 'Outline', icon: LayoutGrid },
   { id: 'breakdown', label: 'Breakdown', icon: ScanText },
+  { id: 'shots', label: 'Shots', icon: Clapperboard },
+  { id: 'produce', label: 'Produce', icon: ClipboardList },
 ];
 
 export function EditorView({
@@ -960,6 +966,30 @@ export function EditorView({
           />
         )}
         {tab === 'breakdown' && <BreakdownView analysis={analysis} onOpenScene={openScene} />}
+        {tab === 'shots' && (
+          <ShotsView
+            project={project}
+            analysis={analysis}
+            settings={settings}
+            onChangeShots={(shots) => patchProject({ shots })}
+            onOpenSettings={onOpenSettings}
+            onOpenScene={openScene}
+            onOpenWrite={() => switchTab('write')}
+            onNotify={onNotify}
+          />
+        )}
+        {tab === 'produce' && (
+          <ProduceView
+            project={project}
+            analysis={analysis}
+            settings={settings}
+            onChangeProduction={(production) => patchProject({ production })}
+            onOpenSettings={onOpenSettings}
+            onOpenScene={openScene}
+            onOpenWrite={() => switchTab('write')}
+            onNotify={onNotify}
+          />
+        )}
       </main>
 
       <nav className="mobile-tabbar" role="tablist" aria-label="Project views">

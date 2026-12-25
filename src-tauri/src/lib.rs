@@ -113,6 +113,7 @@ async fn ai_preview(
         .unwrap_or_else(|| format!("ses_{}", uuid::Uuid::new_v4().simple()));
     let mut preview = AppSettings {
         voice_ai: settings,
+        image_ai: settings::ImageAiSettings::default(),
         auto_update: true,
         session_id: sid,
     };
@@ -135,6 +136,100 @@ async fn ai_test(
     tauri::async_runtime::spawn_blocking(move || ai::test_connection(&settings, &sid))
         .await
         .map_err(|e| format!("The AI test stopped unexpectedly: {e}"))?
+}
+
+/// Turn one excerpt of the script into shot-list JSON using the saved AI settings.
+#[tauri::command]
+async fn ai_shot_list(
+    app: tauri::AppHandle,
+    title: String,
+    logline: String,
+    script: String,
+    part: u32,
+    parts: u32,
+) -> Result<ai::AiReply, String> {
+    let settings = settings::load_settings(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        ai::shot_list(&settings, &title, &logline, &script, part, parts)
+    })
+    .await
+    .map_err(|e| format!("The AI request stopped unexpectedly: {e}"))?
+}
+
+/// Generate one concept visual with the saved API key and image settings.
+#[tauri::command]
+async fn ai_image(app: tauri::AppHandle, prompt: String) -> Result<ai::ImageReply, String> {
+    let settings = settings::load_settings(&app)?;
+    tauri::async_runtime::spawn_blocking(move || ai::generate_image(&settings, &prompt))
+        .await
+        .map_err(|e| format!("The image request stopped unexpectedly: {e}"))?
+}
+
+/// Generate one layer (background plate or transparent cutout) for a layered visual.
+#[tauri::command]
+async fn ai_layer_image(
+    app: tauri::AppHandle,
+    prompt: String,
+    transparent: bool,
+) -> Result<ai::ImageReply, String> {
+    let settings = settings::load_settings(&app)?;
+    tauri::async_runtime::spawn_blocking(move || ai::generate_layer_image(&settings, &prompt, transparent))
+        .await
+        .map_err(|e| format!("The image request stopped unexpectedly: {e}"))?
+}
+
+/// Plan the background and movable layers for one shot.
+#[tauri::command]
+async fn ai_layer_plan(
+    app: tauri::AppHandle,
+    prompt: String,
+    description: String,
+    cast: String,
+    scene: String,
+) -> Result<ai::AiReply, String> {
+    let settings = settings::load_settings(&app)?;
+    tauri::async_runtime::spawn_blocking(move || ai::layer_plan(&settings, &prompt, &description, &cast, &scene))
+        .await
+        .map_err(|e| format!("The layer planner stopped unexpectedly: {e}"))?
+}
+
+/// List cast, locations, props and other production needs from one script excerpt.
+#[tauri::command]
+async fn ai_producer_sheet(
+    app: tauri::AppHandle,
+    title: String,
+    logline: String,
+    script: String,
+    part: u32,
+    parts: u32,
+) -> Result<ai::AiReply, String> {
+    let settings = settings::load_settings(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        ai::producer_sheet(&settings, &title, &logline, &script, part, parts)
+    })
+    .await
+    .map_err(|e| format!("The producer breakdown stopped unexpectedly: {e}"))?
+}
+
+/// Open the system print dialog for the main window (the call sheet print style
+/// hides everything except the call sheet paper).
+#[tauri::command]
+fn print_window(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(desktop)]
+    {
+        use tauri::Manager;
+        let window = app
+            .get_webview_window("main")
+            .ok_or_else(|| "The Scripto window was not found.".to_string())?;
+        window
+            .print()
+            .map_err(|e| format!("Could not open the print dialog: {e}"))
+    }
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        Err("Printing is not available on this device. Export the call sheet as Markdown instead.".into())
+    }
 }
 
 /// Called by the frontend after it has flushed every unsaved edit.
@@ -335,6 +430,12 @@ pub fn run() {
             ai_classify,
             ai_test,
             ai_preview,
+            ai_shot_list,
+            ai_image,
+            ai_layer_image,
+            ai_layer_plan,
+            ai_producer_sheet,
+            print_window,
         ]);
 
     #[cfg(target_os = "macos")]

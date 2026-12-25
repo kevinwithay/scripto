@@ -411,15 +411,26 @@ const FALLBACK_SETTINGS_KEY = 'scripto.dev.settings';
 function readFallbackSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(FALLBACK_SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS, voiceAi: { ...DEFAULT_SETTINGS.voiceAi } };
+    if (!raw) {
+      return {
+        ...DEFAULT_SETTINGS,
+        voiceAi: { ...DEFAULT_SETTINGS.voiceAi },
+        imageAi: { ...DEFAULT_SETTINGS.imageAi },
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
       voiceAi: { ...DEFAULT_SETTINGS.voiceAi, ...(parsed.voiceAi ?? {}) },
+      imageAi: { ...DEFAULT_SETTINGS.imageAi, ...(parsed.imageAi ?? {}) },
     };
   } catch {
-    return { ...DEFAULT_SETTINGS, voiceAi: { ...DEFAULT_SETTINGS.voiceAi } };
+    return {
+      ...DEFAULT_SETTINGS,
+      voiceAi: { ...DEFAULT_SETTINGS.voiceAi },
+      imageAi: { ...DEFAULT_SETTINGS.imageAi },
+    };
   }
 }
 
@@ -489,6 +500,15 @@ export async function aiTest(settings: VoiceAiSettings, sessionId: string): Prom
   });
 }
 
+/** Open the system print dialog (uses the call sheet print stylesheet). */
+export async function printWindow(): Promise<void> {
+  if (!isTauri()) {
+    window.print();
+    return;
+  }
+  await invoke<void>('print_window');
+}
+
 export async function aiPreview(
   settings: VoiceAiSettings,
   sessionId: string,
@@ -502,4 +522,98 @@ export async function aiPreview(
     transcript,
     context,
   });
+}
+
+export interface ShotListRequest {
+  title: string;
+  logline: string;
+  script: string;
+  part: number;
+  parts: number;
+}
+
+/** Ask the model to turn one script excerpt into shot-list JSON. */
+export async function aiShotList(request: ShotListRequest): Promise<{ content: string; model: string }> {
+  if (!isTauri()) throw new Error('Shot list generation is available in the installed Scripto app.');
+  return invoke<{ content: string; model: string }>('ai_shot_list', {
+    title: request.title,
+    logline: request.logline,
+    script: request.script,
+    part: request.part,
+    parts: request.parts,
+  });
+}
+
+export interface AiImageReply {
+  dataUrl: string;
+  model: string;
+  revisedPrompt?: string | null;
+}
+
+/** Generate one concept visual with the image model saved in Settings. */
+export async function aiGenerateImage(prompt: string): Promise<AiImageReply> {
+  if (!isTauri()) throw new Error('Generating visuals is available in the installed Scripto app.');
+  return parseImageReply(
+    await invoke('ai_image', { prompt }),
+  );
+}
+
+export interface LayerPlanRequest {
+  prompt: string;
+  description: string;
+  cast: string;
+  scene: string;
+}
+
+/** Ask the chat model to plan an environment plate and movable layers. */
+export async function aiLayerPlan(request: LayerPlanRequest): Promise<{ content: string; model: string }> {
+  if (!isTauri()) throw new Error('Layered visuals are available in the installed Scripto app.');
+  return invoke<{ content: string; model: string }>('ai_layer_plan', {
+    prompt: request.prompt,
+    description: request.description,
+    cast: request.cast,
+    scene: request.scene,
+  });
+}
+
+/** Generate one layer image: an opaque background plate or a transparent cutout. */
+export async function aiGenerateLayerImage(prompt: string, transparent: boolean): Promise<AiImageReply> {
+  if (!isTauri()) throw new Error('Layered visuals are available in the installed Scripto app.');
+  return parseImageReply(await invoke('ai_layer_image', { prompt, transparent }));
+}
+
+export interface ProducerSheetRequest {
+  title: string;
+  logline: string;
+  script: string;
+  part: number;
+  parts: number;
+}
+
+/** Ask the chat model for cast, locations, props and other production needs in one excerpt. */
+export async function aiProducerSheet(request: ProducerSheetRequest): Promise<{ content: string; model: string }> {
+  if (!isTauri()) throw new Error('Producer sheet generation is available in the installed Scripto app.');
+  return invoke<{ content: string; model: string }>('ai_producer_sheet', {
+    title: request.title,
+    logline: request.logline,
+    script: request.script,
+    part: request.part,
+    parts: request.parts,
+  });
+}
+
+function parseImageReply(reply: {
+  dataUrl?: string;
+  data_url?: string;
+  model?: string;
+  revisedPrompt?: string | null;
+  revised_prompt?: string | null;
+}): AiImageReply {
+  const dataUrl = reply.dataUrl ?? reply.data_url ?? '';
+  if (!dataUrl.startsWith('data:image/')) throw new Error('The image endpoint returned no image.');
+  return {
+    dataUrl,
+    model: reply.model ?? '',
+    revisedPrompt: reply.revisedPrompt ?? reply.revised_prompt ?? null,
+  };
 }

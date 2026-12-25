@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Project } from '../types';
+import { createEmptyProduction, type Project } from '../types';
 
 const invokeMock = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }));
@@ -16,6 +16,8 @@ function project(id: string, updatedAt: string, title = id): Project {
     includeTitlePage: true,
     blocks: [{ id: `b-${id}`, type: 'action', text: title }],
     sceneMeta: {},
+    shots: [],
+    production: createEmptyProduction(),
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt,
     schemaVersion: 1,

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 // @ts-expect-error Node built-in
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Project } from '../types';
+import { createEmptyProduction, type Project } from '../types';
 // The deployed sync API, run here against an in-memory copy of its schema.
 // @ts-expect-error plain JavaScript without types
 import { onRequest } from '../../functions/api/[[path]].js';
@@ -70,6 +70,8 @@ function script(text: string, updatedAt: string, id = 'script-1'): Project {
     includeTitlePage: true,
     blocks: [{ id: 'b1', type: 'action', text }],
     sceneMeta: {},
+    shots: [],
+    production: createEmptyProduction(),
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt,
     schemaVersion: 1,

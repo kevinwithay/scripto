@@ -1,6 +1,6 @@
 # Scripto
 
-**A lightweight screenwriting studio for macOS, Windows, Linux, Android and the web — with on-device voice dictation (Kroko or Whisper), optional AI context from DeepSeek, private cloud autosave and automatic updates.**
+**A lightweight screenwriting studio for macOS, Windows, Linux, Android and the web — with on-device voice dictation (Kroko or Whisper), optional AI context from DeepSeek, an AI shot list with layered concept visuals and stand-in models, a producer sheet, stripboard and call sheets, private cloud autosave and automatic updates.**
 
 Scripto keeps the formatting out of your way so you can stay with the story. It is built with **Rust + Tauri 2** and a small **React + TypeScript** interface. There is no account and no telemetry. Your scripts live as plain JSON files on your device, and with a sync key of your choosing they also autosave to your own private Cloudflare workspace so you can pick up on any browser or in the app.
 
@@ -20,6 +20,18 @@ Scripto keeps the formatting out of your way so you can stay with the story. It 
 | ![Try AI with text](docs/screenshots/ai-preview.png) | ![Library](docs/screenshots/library-light.png) |
 | **Night desk** | **On a phone** |
 | ![Dark editor](docs/screenshots/editor-dark.png) | ![Mobile editor](docs/screenshots/editor-mobile.png) |
+
+---
+
+## What's new in 0.6
+
+- **Shot list maker.** A new **Shots** tab builds a practical shot list from the script — scene by scene, with shot type, angle, movement, lens, equipment, cast, description, notes, a concept prompt and filmed ticks. Edit, add, duplicate, reorder or delete shots by hand; everything autosaves and syncs.
+- **Concept visuals, flat or layered.** Generate a reference frame with your AI image key, or **Generate layered** to get an empty background plate plus separate movable cutouts for people and key objects. Drag layers with the mouse or a finger, resize them from the corner, nudge with arrow keys, reorder, hide or remove them, and reset the layout. Any flat visual becomes the background plate when you add a model.
+- **Stand-in model library.** Drop ready-made vector silhouettes into any shot at any time — people standing, walking, seated, a child, chair, table, car, door, tree and crate — in ten colours. Recolour them, move them and resize them; they work offline and use no AI calls.
+- **Producer sheet.** A new **Produce** tab extracts everything the shoot needs from the script: cast, locations, props, wardrobe, makeup and hair, vehicles, animals, extras, stunts and safety, VFX, and sound and playback. Edit items and notes, mark them ready, add your own, and filter by category. Without an AI key it still builds cast and locations.
+- **Stripboard and shooting days.** Scenes grouped by location, day before night inside each set, split into rough shooting days by page count. Rename days, set dates and call times, move or reorder strips, unschedule scenes, add or remove days, or rebuild the schedule.
+- **Call sheets and timelines.** A live call sheet for each shooting day with production contacts, locations, an automatic timeline (crew call, scene blocks with estimates, lunch, wrap), cast call times, scenes, day-specific props/wardrobe/notes and general notes. Copy it, export Markdown, or **Print / Save PDF** with a dedicated print stylesheet.
+- **Everything travels together.** Shots, layers, stand-in models, producer items, shooting days and call sheet details live in the project JSON, sync through the private cloud workspace, survive `.scripto` backups, and remap scene references when a script is duplicated.
 
 ---
 
@@ -187,6 +199,33 @@ Prices and model availability belong to OpenCode Go; see their console for curre
 
 ---
 
+## Shot list and concept visuals
+
+The **Shots** tab turns the script into a practical shot list and sketches a reference frame for each setup.
+
+- **Generate from the script.** In the installed app, **Generate from script** sends the script to the configured chat model in scene-aligned parts and builds a new shot list. Each shot carries its scene, shot type, camera angle, movement, lens, equipment, cast, description, production notes and a text-to-image concept prompt. Long scripts are split by scene so every request stays small, and the progress bar shows which part is being planned. Generation uses the API key from **Settings → AI context**; the dictation toggle only affects spoken-line formatting. If shots already exist, Scripto asks before replacing them, and a failed run leaves the current list untouched.
+- **Edit and add by hand.** Select any shot to change its scene, description, shot type, angle, movement, lens, equipment, cast or notes. Add a shot from the header or from a scene's **+** button, duplicate it, reorder it inside its scene, delete it, or tick **Mark filmed** as you cover the list. Every change autosaves and syncs with the project, and shots are grouped under the scene headings from Write.
+- **Concept prompts.** Every shot has an editable **Concept prompt**. **Rebuild from details** drafts one from the shot's own details, and **Copy prompt** puts it on the clipboard for any other AI image tool. Press **Generate visual** to send the prompt to the image model saved in Settings. The image is scaled to a 520 px JPEG data URL capped at 48,000 characters and stored in the project, so it syncs, travels in backups and appears in both the shot list and the detail panel. Regenerating or removing a visual only changes that shot.
+- **Layered visuals.** **Generate layered** first asks the chat model to plan an empty background plate and up to four movable subjects (people and key objects) with placement, then generates each layer as its own image call and cuts the subjects out. The background is stored as a compact JPEG; each cutout is trimmed, made transparent and stored as WebP (PNG fallback). The old flat visual becomes the background plate when you add a model by hand. If the layer planner is unavailable, Scripto falls back to a local plan built from the shot's cast.
+- **Move people and things around.** A layered concept visual is an interactive stage: drag a layer with the mouse or a finger, drag its corner dot to resize, use arrow keys to nudge the selected layer, or use the layer chips and controls to bring a layer forward or send it backward, hide/show it, recolour a stand-in model, delete it, or **Reset layout**. **Add model** opens a library of stock stand-in silhouettes — people standing, walking, seated, a child, chair, table, car, door, tree and crate — in ten colours. Models are tiny SVG layers, work without an AI key or internet connection, and can be dropped into any shot at any time, even when no generated visual exists yet. The shot list thumbnail shows the composed layers live.
+- **Image settings.** **Settings → AI context → Shot lists & concept visuals** sets the **Image endpoint** (default `https://opencode.ai/inference/openai/v1`), **Image model** (default `gpt-image-2.5-sunburst`) and **Frame size** (landscape 1536 × 1024, square 1024 × 1024 or portrait 1024 × 1536). It reuses the API key above. Scripto sends an OpenAI-compatible `POST {endpoint}/images/generations` with `model`, `prompt`, `size`, `n: 1` and `quality: "medium"` (retried once without unsupported optional fields when a gateway rejects them). Layer cutouts ask for a square `1024x1024` transparent PNG (`background: "transparent"`, `output_format: "png"`), and if an endpoint returns a plain solid backdrop instead, Scripto removes that backdrop in the browser before trimming the cutout.
+- **Cost.** OpenCode image models bill to your OpenCode balance and are not included in a Go subscription. A flat visual uses one image call; a layered visual uses one chat planning call plus one image call for the background and one per movable layer (so up to five image calls for a four-layer shot). Stand-in models are free and local. Nothing is generated until you press a generate button, and a failed layer generation keeps the previous visual.
+- **Web app.** In the browser you can add, edit, reorder, duplicate and delete shots, place and recolour stand-in models, drag and resize layers, rebuild or copy concept prompts, and export layered shots inside project backups. Generating a shot list, flat visual or layered visual runs only in the installed app.
+
+---
+
+## Producer sheet, stripboard and call sheets
+
+The **Produce** tab turns the script into the paperwork a shoot runs on. Every document is editable, saved with the project, and exports as Markdown.
+
+- **Producer sheet.** **Generate from script** reads the whole script in scene-aligned parts and lists everything the shoot needs — **cast, locations, props, wardrobe, makeup and hair, vehicles, animals, extras, stunts and safety, VFX, and sound and playback** — with scene references and short notes. Cast and locations are also built from the script directly, so a speaking role or a location is never missed. Each category can be filtered, ticked as ready, edited inline (name, notes), deleted, or added to by hand with the **Add item** bar. Without an AI key (or in the browser) **Build from script** still produces the cast and locations sheet for you to edit.
+- **Stripboard and shooting schedule.** Scripto groups scenes by location (set) so each place is shot once, orders day scenes before night scenes inside a set, and splits them into rough shooting days by page budget (about three pages or eight strips a day). Every day can be renamed, given a date, call time and notes; every strip shows scene number, heading, INT/EXT, time, cast, synopsis, page and rough shooting-time estimates, and can be moved to another day, unscheduled, or reordered with up/down buttons. **Add day** starts an empty day, and **Rebuild** regroups the script into fresh days. Scenes without a day appear under **Unscheduled scenes** so they can be placed with one click.
+- **Call sheets.** Pick any shooting day to see a live call sheet preview built from the project title, day label, date and crew call. Fill in production company, director, producer, 1st AD, location contact, nearest hospital, weather, general notes and day notes — fields you leave blank print as “—”. The sheet lists the day's locations, an automatic timeline (crew call and safety briefing, scenes with estimated start/end times and durations, a 30-minute lunch break once four hours have passed since call, and camera wrap), the scenes table, cast call times (each speaking character's call is 30 minutes before their first scene, never before crew call), the producer items needed on that day, and notes. **Copy** copies the Markdown, **Export .md** saves a file (native dialog in the app, download in the browser), and **Print / Save PDF** opens the system print dialog with a dedicated print stylesheet that prints only the call sheet paper.
+- **AI extraction.** Producer-sheet generation needs the same API key as AI context and runs only in the installed app. It sends each scene-aligned script excerpt to the configured chat model and merges duplicates across excerpts (one item per category and name, with scene references unioned). Timings and schedules are deterministic estimates, not AI guesses.
+- **Storage and sync.** Producer items, shooting days, call sheet details, layered visuals and stand-in models live inside the project JSON, so they save, sync and travel in `.scripto` backups with the script. Duplicating a script remaps all scene references in its shots, producer items and shooting days.
+
+---
+
 ## Automatic updates
 
 On **desktop** (macOS, Windows, Linux), Scripto uses Tauri's updater with its own signing key and a GitHub Releases manifest:
@@ -256,6 +295,11 @@ The private signing key is never committed. On the maintainer's Mac the local ke
 - Breakdown stats (pages, screen time, scenes, speaking roles, locations), dialogue-ranked cast and a scene table with setting, time, cast and pages. Character names are grouped so `HARBOUR` and `HARBOUR (V.O.)` count once.
 - Everything updates as you type or dictate.
 
+### Shot list
+
+- The **Shots** tab mirrors the script's scene headings as groups of shots. Each shot holds an editable description, shot type, angle, movement, lens, equipment, cast, notes, a concept prompt, a flat or layered concept visual, and a tick for filmed.
+- **Produce** holds the producer sheet, stripboard and call sheet described under [Producer sheet, stripboard and call sheets](#producer-sheet-stripboard-and-call-sheets).
+
 ### Save to PDF
 
 - **Preview & export** renders the real paginated pages, scaled to fit; the preview and PDF share the same point-based layout engine (`src/lib/pagination.ts` and `src-tauri/src/pdf.rs` are kept in lockstep).
@@ -286,9 +330,9 @@ In [`release/`](release/) on the maintainer's Mac (git-ignored):
 | Platform | File | Notes |
 | --- | --- | --- |
 | macOS (Apple Silicon) | `release/Scripto.app` | ~28 MB app bundle (includes the on-device speech runtime). |
-| macOS (Apple Silicon) | `release/Scripto_0.4.0_arm64.dmg` | Drag-to-Applications disk image. |
+| macOS (Apple Silicon) | `release/Scripto_0.6.0_arm64.dmg` | Drag-to-Applications disk image. |
 
-GitHub Releases on [kevinwithay/scripto](https://github.com/kevinwithay/scripto/releases) hold the current files (latest: **v0.4.0**) plus the updater `.tar.gz`, `.sig` and `latest.json`, and the web app is deployed at **https://scripto-app.pages.dev**. The tagged **voice-model-v1** release holds the four Kroko speech-model files, and the pre-release **voice-model-v2** holds the six Whisper Base / Small files plus the shared Silero VAD model that the app downloads on demand.
+GitHub Releases on [kevinwithay/scripto](https://github.com/kevinwithay/scripto/releases) hold the current files (latest: **v0.6.0**) plus the updater `.tar.gz`, `.sig` and `latest.json`, and the web app is deployed at **https://scripto-app.pages.dev**. The tagged **voice-model-v1** release holds the four Kroko speech-model files, and the pre-release **voice-model-v2** holds the six Whisper Base / Small files plus the shared Silero VAD model that the app downloads on demand.
 
 > macOS builds are ad-hoc signed and **not notarized** (no Apple Developer ID). They run locally; for general distribution sign with a Developer ID and notarize. The Android APK is signed with a local upload key — use your own key for Google Play. Windows and Linux installers are configured in the workflow but are not compiled on this Mac.
 
@@ -379,7 +423,7 @@ npm run qa:flows
 npm run qa:writing   # caret movement, suggestions, Fountain synopsis import
 ```
 
-`npm test` runs 114 Vitest tests across two-device cloud sync (against the real API code and schema), dictation rules (including freeform storytelling and scene inference), AI JSON parsing, pagination and Fountain. `cargo test --lib` runs 15 Rust tests (PDF layout/rendering, script backups and Whisper text cleanup). `npm run qa:sync` checks sync in two browsers without contacting the deployed site. `scripts/qa.mjs` and `scripts/qa-extra.mjs` cover the library, typing rules, title page, preview, outline, breakdown, search, duplicate/delete, import, undo/redo, exports and responsive layouts at 1440, 960, 390 and 360 px. Set `CHROME_PATH` / `SCRIPTO_URL` to override the browser or server.
+`npm test` runs 158 Vitest tests across two-device cloud sync (against the real API code and schema), dictation rules (including freeform storytelling and scene inference), AI JSON parsing, shot lists, layered visuals, stand-in models, producer sheets, stripboards, call sheets, pagination and Fountain. `cargo test --lib` runs 25 Rust tests (PDF layout/rendering, script backups, Whisper text cleanup, and the shot-list, layer-plan, layer-image and producer-sheet HTTP paths against a local mock server). `npm run qa:sync` checks sync in two browsers without contacting the deployed site. `scripts/qa.mjs` and `scripts/qa-extra.mjs` cover the library, typing rules, title page, preview, outline, breakdown, search, duplicate/delete, import, undo/redo, exports and responsive layouts at 1440, 960, 390 and 360 px. Set `CHROME_PATH` / `SCRIPTO_URL` to override the browser or server.
 
 ---
 
@@ -407,9 +451,9 @@ npm run qa:writing   # caret movement, suggestions, Fountain synopsis import
 ```
 Scripto/
 ├── src/                          React + TypeScript front end
-│   ├── views/                    Library, Editor, Write, Outline, Breakdown
-│   ├── components/               BlockEditor, VoiceDock, SettingsModal, UpdateBanner, modals…
-│   ├── lib/                      dictation.ts, aiFormat.ts, cloud.ts, backend.ts, useUpdater.ts, pagination.ts, fountain.ts…
+│   ├── views/                    Library, Editor, Write, Outline, Breakdown, Shots, Produce
+│   ├── components/               BlockEditor, ShotEditor, ShotLayerEditor, produce/ panels, VoiceDock, SettingsModal, UpdateBanner, modals…
+│   ├── lib/                      dictation.ts, aiFormat.ts, shots.ts, layers.ts, standIns.ts, producer.ts, image.ts, cloud.ts, backend.ts, useUpdater.ts, pagination.ts, fountain.ts…
 │   ├── data/                     sample project + templates
 │   └── styles/                   tokens, base, library, editor, views, dialogs, voice, responsive
 ├── functions/api/[[path]].js     Cloudflare Pages Functions sync API (D1)
@@ -418,7 +462,7 @@ Scripto/
 ├── src-tauri/
 │   ├── src/lib.rs                Tauri commands, save-first quit, macOS menu
 │   ├── src/voice.rs              cpal capture, Kroko streaming + Whisper engines, downloads
-│   ├── src/ai.rs                 OpenCode Go DeepSeek context formatting + connection test
+│   ├── src/ai.rs                 OpenCode Go DeepSeek formatting, shot list planning + concept visuals, connection test
 │   ├── src/settings.rs           app settings (owner-only permissions) + per-install session id
 │   ├── src/storage.rs            atomic per-project JSON storage
 │   ├── src/pdf.rs                Rust pagination + PDF renderer + tests
@@ -431,7 +475,7 @@ Scripto/
 └── release/                      built app, DMG and APK (git-ignored)
 ```
 
-Tauri commands: `load_projects`, `mark_initialized`, `save_project`, `delete_project`, `export_pdf`, `write_text_file`, `read_text_file`, `load_settings`, `save_settings`, `voice_status`, `start_voice`, `stop_voice`, `download_voice_model`, `set_voice_engine`, `ai_classify`, `ai_preview`, `ai_test`, `quit_app`.
+Tauri commands: `load_projects`, `mark_initialized`, `save_project`, `delete_project`, `export_pdf`, `write_text_file`, `read_text_file`, `print_window`, `load_settings`, `save_settings`, `voice_status`, `start_voice`, `stop_voice`, `download_voice_model`, `set_voice_engine`, `ai_classify`, `ai_preview`, `ai_test`, `ai_shot_list`, `ai_image`, `ai_layer_image`, `ai_layer_plan`, `ai_producer_sheet`, `quit_app`.
 
 Events emitted by Rust: `voice://state`, `voice://partial`, `voice://final`, `voice://level`, `voice://download`, and `scripto://flush-and-exit`.
 
@@ -440,8 +484,12 @@ Events emitted by Rust: `voice://state`, `voice://partial`, `voice://final`, `vo
 ## Scope and honest notes
 
 - Scripto is an original app inspired by the focused, distraction-free feel of classic screenwriting tools. It is **not affiliated with Celtx**, and it does not try to reproduce Celtx's cloud production suite.
-- No account system, real-time collaboration, revision colours, storyboards or production breakdown exports. Cloud sync is opt-in through a private key you choose — there is no sign-up and no server-side password.
-- The web version writes, edits, outlines, breaks down, previews/prints and imports/exports, but voice dictation, AI formatting and the native Save-as-PDF dialog run only in the installed app. In the browser, **Save as PDF** opens the print dialog.
+- No account system, real-time collaboration, revision colours or production breakdown exports. Shot lists stay inside Scripto and its project backups; there is no PDF or spreadsheet export for them yet.
+- Cloud sync is opt-in through a private key you choose — there is no sign-up and no server-side password.
+- The web version writes, edits, outlines, breaks down, previews/prints and imports/exports, edits shot lists and layered stand-in compositions, edits producer sheets, stripboards and call sheets, builds a basic cast-and-locations producer sheet, and exports/copies every document as Markdown. Voice dictation, AI shot-list generation, AI layered visuals, AI producer extraction and the native print dialog run only in the installed app; the browser uses its own print dialog for call sheets and concept prompts can be copied into another image tool.
+- Concept visuals are compressed data URLs stored inside the project JSON: flat visuals and background plates are JPEGs capped at 520–640 px and 46,000–48,000 characters, cutout layers are trimmed WebP/PNG data URLs capped at 380 px and 38,000 characters, and stand-in models are tiny SVG data URLs. They sync with the script and survive backups, but a project with many generated visuals and layered shots grows accordingly and can reach the cloud API's 2.5 MB request limit; if a sync is refused as too large, export a backup and remove a few visuals or layers. Removing a visual also removes it from other synced devices on the next sync.
+- Layered visuals are built from independent image generations (one background plate plus one cutout per planned layer), so they match the planned framing, wardrobe and lighting rather than being pixel-identical copies of a single frame. Layer cutouts rely on the image endpoint honouring a transparent background; when it returns a plain solid backdrop instead, Scripto removes it locally, and a layer that cannot be isolated is skipped with a note rather than failing the whole visual.
+- Producer-sheet extraction, shooting-day estimates and call-sheet times are planning aids, not a substitute for a real schedule: page and minute figures are rough guides (about 55 minutes per script page, minimum 25 minutes per scene), and call times use a 30-minute cast prep buffer plus a 30-minute lunch break once four hours have passed since call. Review before distributing.
 - Conflict handling is last-write-wins by `updatedAt` per script, not a character-level merge. If the same script is edited on two devices offline, the newer save wins and the older copy is replaced on the next sync.
 - The sync key is stored in local storage on each device and is never sent anywhere except as the `Authorization` header to the sync endpoint. Anyone who knows the key can read and write that workspace, so use a long phrase you do not reuse.
 - Old tombstones are kept so deletes keep propagating; they are tiny (id and timestamp).
@@ -452,7 +500,10 @@ Events emitted by Rust: `voice://state`, `voice://partial`, `voice://final`, `vo
 - Automatic **self-update** works on desktop. Android cannot self-install through Tauri's updater; download the new APK from GitHub Releases. In-app update checks on Android explain this.
 - PDF/preview text is drawn in Courier (Windows-1252). Accented Latin characters work; non-Latin scripts become `?` in preview/PDF while remaining intact in the editor and backups. The dictation model outputs English Latin text.
 - Fountain export covers core elements; Shot/General blocks become forced action lines, so use `.scripto` backups for full fidelity. Dual dialogue is not implemented.
-- AI formatting sends finalized line text (not audio) to the endpoint you configure when enabled. Low effort is requested but reasoning models can still add a second or two; if that matters, turn AI off for instant local formatting.
+- AI formatting sends finalized line text (not audio) to the endpoint you configure when enabled. Shot-list generation sends the script excerpt to the same chat endpoint, and **Generate visual** sends only that shot's concept prompt to the configured image endpoint; neither runs until you press the button. Low effort is requested but reasoning models can still add a second or two; if that matters, turn AI off for instant local formatting.
+- Image generation needs an OpenCode Console balance (or another OpenAI-compatible Images endpoint); a Go subscription does not cover image models. Errors such as an empty balance, wrong model name or rate limit are shown inline with the concept prompt. A failed generation keeps the previous visual.
+- Layered visuals cost more than flat visuals because each layer is a separate image call (up to five image calls for a four-layer shot, plus one chat planning call). Stand-in models, moving/resizing/recolouring layers, producer-sheet editing, stripboard planning and call sheets use no AI calls at all.
+- Call sheets print through the system print dialog in the installed app (`print_window`) and through the browser's print dialog on the web. Export `.md` always works as a fallback and produces a plain Markdown copy of the document.
 - Autosave is 450 ms with explicit flushes on Back, Done, close, quit and backgrounding; with cloud sync on, the cloud push follows the local save (and retries from the queue if the network is down). A hard crash inside that window can lose the last keystroke.
 
 ---

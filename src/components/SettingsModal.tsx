@@ -9,6 +9,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Image as ImageIcon,
   LoaderCircle,
   Mic,
   RefreshCw,
@@ -17,7 +18,15 @@ import {
   X,
 } from 'lucide-react';
 import type { AppSettings, VoiceStatus } from '../types';
-import { DEFAULT_AI_BASE_URL, DEFAULT_AI_MODEL, ELEMENT_META } from '../types';
+import {
+  DEFAULT_AI_BASE_URL,
+  DEFAULT_AI_MODEL,
+  DEFAULT_IMAGE_BASE_URL,
+  DEFAULT_IMAGE_MODEL,
+  DEFAULT_IMAGE_SIZE,
+  ELEMENT_META,
+  IMAGE_SIZE_OPTIONS,
+} from '../types';
 import { classifyDictation, type VoiceBlock } from '../lib/dictation';
 import { parseAiClassification } from '../lib/aiFormat';
 import {
@@ -127,6 +136,14 @@ function normalizeForm(form: AppSettings): AppSettings {
       apiKey: form.voiceAi.apiKey.trim(),
       baseUrl: form.voiceAi.baseUrl.trim().replace(/\/+$/, '') || DEFAULT_AI_BASE_URL,
       model: form.voiceAi.model.trim() || DEFAULT_AI_MODEL,
+    },
+    imageAi: {
+      ...form.imageAi,
+      baseUrl: form.imageAi.baseUrl.trim().replace(/\/+$/, '') || DEFAULT_IMAGE_BASE_URL,
+      model: form.imageAi.model.trim() || DEFAULT_IMAGE_MODEL,
+      size: IMAGE_SIZE_OPTIONS.some((option) => option.value === form.imageAi.size)
+        ? form.imageAi.size
+        : DEFAULT_IMAGE_SIZE,
     },
   };
 }
@@ -243,6 +260,7 @@ export function SettingsModal({
   }, [open, tauri]);
 
   const aiConfigured = form.voiceAi.enabled && form.voiceAi.apiKey.trim().length > 0;
+  const hasAiKey = form.voiceAi.apiKey.trim().length > 0;
   const scrollTo = (target: SettingsSection) => {
     setNav(target);
     scrollToSection(target, 'smooth');
@@ -639,7 +657,7 @@ export function SettingsModal({
               </span>
               <div>
                 <h3 id="settings-ai-title">AI context</h3>
-                <p>Optional. Let DeepSeek read the scene before deciding what each spoken line becomes.</p>
+                <p>Optional. Powers spoken-line formatting, shot lists, concept visuals and producer sheets. Add your key once below.</p>
               </div>
               <span className={`settings-state ${aiConfigured ? 'is-ai' : 'is-off'}`}>
                 {aiConfigured ? 'Configured' : 'Off'}
@@ -669,7 +687,7 @@ export function SettingsModal({
                 />
               </label>
 
-              <div className={`settings-ai-fields ${form.voiceAi.enabled ? '' : 'is-disabled'}`}>
+              <div className="settings-ai-fields">
                 <div className="settings-provider-line">
                   <span className="settings-provider-badge">
                     <Sparkles size={13} /> OpenCode Go · DeepSeek V4.1 Flash
@@ -875,6 +893,81 @@ export function SettingsModal({
                   </div>
                 )}
               </div>
+            </div>
+
+            <div className="settings-card settings-visual-card" data-testid="ai-visuals">
+              <div className="settings-card-row">
+                <div className="settings-card-copy">
+                  <strong>
+                    <ImageIcon size={15} /> Shot lists &amp; concept visuals
+                  </strong>
+                  <p>
+                    The same API key powers the shot list, concept frames and producer-sheet extraction. Scripto sends
+                    your script excerpt to the chat model to draft shots, layers and production needs, then sends a
+                    shot’s prompt to the image model below when you press Generate visual. Nothing is generated until
+                    you ask.
+                  </p>
+                </div>
+                <span className={`settings-state ${hasAiKey ? 'is-ai' : 'is-off'}`}>
+                  {hasAiKey ? 'Key ready' : 'Needs key'}
+                </span>
+              </div>
+
+              <div className="settings-visual-grid">
+                <label className="field settings-visual-endpoint">
+                  <span className="field-label">Image endpoint</span>
+                  <input
+                    className="text-input settings-mono-input"
+                    type="url"
+                    value={form.imageAi.baseUrl}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, imageAi: { ...prev.imageAi, baseUrl: e.target.value } }))
+                    }
+                    placeholder={DEFAULT_IMAGE_BASE_URL}
+                    spellCheck={false}
+                    autoComplete="off"
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Image model</span>
+                  <input
+                    className="text-input settings-mono-input"
+                    type="text"
+                    value={form.imageAi.model}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, imageAi: { ...prev.imageAi, model: e.target.value } }))
+                    }
+                    placeholder={DEFAULT_IMAGE_MODEL}
+                    spellCheck={false}
+                    autoComplete="off"
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Frame size</span>
+                  <select
+                    className="text-input settings-size-select"
+                    value={form.imageAi.size}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, imageAi: { ...prev.imageAi, size: e.target.value } }))
+                    }
+                  >
+                    {IMAGE_SIZE_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <p className="settings-visual-note">
+                <ShieldCheck size={15} />
+                <span>
+                  OpenCode image models bill to your OpenCode balance and are not included in a Go subscription. To use
+                  another provider, point the endpoint at an OpenAI-compatible Images API. Every concept prompt stays
+                  editable and copyable in the Shots tab for use in any other image tool.
+                </span>
+              </p>
             </div>
           </section>
 

@@ -1,7 +1,7 @@
 {
   "name": "scripto",
   "private": true,
-  "version": "0.5.0-2",
+  "version": "0.6.0",
   "type": "module",
   "description": "A lightweight, beautiful screenwriting studio for desktop, Android and the web.",
   "scripts": {

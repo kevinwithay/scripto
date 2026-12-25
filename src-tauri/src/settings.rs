@@ -7,6 +7,9 @@ use uuid::Uuid;
 
 pub const DEFAULT_AI_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
 pub const DEFAULT_AI_MODEL: &str = "deepseek-v4.1-flash";
+pub const DEFAULT_IMAGE_BASE_URL: &str = "https://opencode.ai/inference/openai/v1";
+pub const DEFAULT_IMAGE_MODEL: &str = "gpt-image-2.5-sunburst";
+pub const DEFAULT_IMAGE_SIZE: &str = "1536x1024";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -28,10 +31,30 @@ impl Default for VoiceAiSettings {
     }
 }
 
+/// Image model used for shot-list concept visuals. It reuses `voice_ai.api_key`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ImageAiSettings {
+    pub base_url: String,
+    pub model: String,
+    pub size: String,
+}
+
+impl Default for ImageAiSettings {
+    fn default() -> Self {
+        Self {
+            base_url: DEFAULT_IMAGE_BASE_URL.to_string(),
+            model: DEFAULT_IMAGE_MODEL.to_string(),
+            size: DEFAULT_IMAGE_SIZE.to_string(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub voice_ai: VoiceAiSettings,
+    pub image_ai: ImageAiSettings,
     pub auto_update: bool,
     pub session_id: String,
 }
@@ -40,10 +63,22 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             voice_ai: VoiceAiSettings::default(),
+            image_ai: ImageAiSettings::default(),
             auto_update: true,
             session_id: String::new(),
         }
     }
+}
+
+fn is_valid_image_size(size: &str) -> bool {
+    if size.eq_ignore_ascii_case("auto") {
+        return true;
+    }
+    let Some((w, h)) = size.split_once('x') else {
+        return false;
+    };
+    let parse = |v: &str| v.parse::<u32>().ok().filter(|n| (256..=4096).contains(n));
+    parse(w).is_some() && parse(h).is_some()
 }
 
 impl AppSettings {
@@ -60,6 +95,24 @@ impl AppSettings {
             DEFAULT_AI_MODEL.to_string()
         } else {
             model
+        };
+        let image_base = self.image_ai.base_url.trim().trim_end_matches('/').to_string();
+        self.image_ai.base_url = if image_base.is_empty() {
+            DEFAULT_IMAGE_BASE_URL.to_string()
+        } else {
+            image_base
+        };
+        let image_model = self.image_ai.model.trim().to_string();
+        self.image_ai.model = if image_model.is_empty() {
+            DEFAULT_IMAGE_MODEL.to_string()
+        } else {
+            image_model
+        };
+        let image_size = self.image_ai.size.trim().to_ascii_lowercase().replace(' ', "");
+        self.image_ai.size = if is_valid_image_size(&image_size) {
+            image_size
+        } else {
+            DEFAULT_IMAGE_SIZE.to_string()
         };
         if self.session_id.trim().is_empty() {
             self.session_id = format!("ses_{}", Uuid::new_v4().simple());

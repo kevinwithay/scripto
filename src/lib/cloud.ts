@@ -236,7 +236,7 @@ export function setBase(projects: Project[], replace = false): void {
 
 export function sameScript(a: Project, b: Project): boolean {
   const content = (p: Project) =>
-    JSON.stringify([p.title, p.logline, p.titlePage, p.includeTitlePage, p.blocks, p.sceneMeta]);
+    JSON.stringify([p.title, p.logline, p.titlePage, p.includeTitlePage, p.blocks, p.sceneMeta, p.shots, p.production]);
   return content(a) === content(b);
 }
 

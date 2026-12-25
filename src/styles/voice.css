@@ -923,6 +923,59 @@
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
 }
 
+.settings-visual-card {
+  margin-top: 12px;
+}
+
+.settings-visual-card .settings-card-copy strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.settings-visual-card .settings-card-copy strong svg {
+  color: var(--accent);
+}
+
+.settings-visual-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.settings-size-select {
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 16px) calc(50% - 2px),
+    calc(100% - 11px) calc(50% - 2px);
+  background-size:
+    5px 5px,
+    5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 30px;
+  cursor: pointer;
+}
+
+.settings-visual-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.settings-visual-note svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--moss);
+}
+
 .settings-test-row {
   display: flex;
   flex-wrap: wrap;
@@ -1489,7 +1542,8 @@
     height: 40px;
   }
 
-  .settings-ai-fields .field-row {
+  .settings-ai-fields .field-row,
+  .settings-visual-grid {
     grid-template-columns: 1fr;
   }
 

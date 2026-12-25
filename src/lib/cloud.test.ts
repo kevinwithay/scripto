@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Project } from '../types';
+import { createEmptyProduction, type Project } from '../types';
 import { mergeLibraries, msOf, type CloudSnapshot } from './cloud';
 
 function project(id: string, updatedAt: string, title = id): Project {
@@ -13,6 +13,8 @@ function project(id: string, updatedAt: string, title = id): Project {
     includeTitlePage: true,
     blocks: [{ id: `b-${id}`, type: 'action', text: title }],
     sceneMeta: {},
+    shots: [],
+    production: createEmptyProduction(),
     createdAt: '2026-12-01T00:00:00.000Z',
     updatedAt,
     schemaVersion: 1,

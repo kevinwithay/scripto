@@ -1,4 +1,4 @@
-import type { Block, ElementType, Project } from '../types';
+import { createEmptyProduction, type Block, type ElementType, type Project } from '../types';
 
 function b(id: string, type: ElementType, text: string): Block {
   return { id, type, text };
@@ -216,6 +216,8 @@ export function createSampleProject(now = new Date(), suffix = ''): Project {
     includeTitlePage: true,
     blocks,
     sceneMeta,
+    shots: [],
+    production: createEmptyProduction(),
     createdAt: created.toISOString(),
     updatedAt: updated.toISOString(),
     schemaVersion: 1,
